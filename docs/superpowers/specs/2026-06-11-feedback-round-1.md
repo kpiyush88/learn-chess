@@ -1,6 +1,6 @@
-# Feedback round 1 — call with Andrea (2026-06-11)
+# Feedback round 1 — feedback call (2026-06-11)
 
-Source: "Call with Lojelo, Andrea (2).vtt" — first playtest feedback on v1.
+Source: "a recorded feedback call" — first playtest feedback on v1.
 
 ## Changes required
 

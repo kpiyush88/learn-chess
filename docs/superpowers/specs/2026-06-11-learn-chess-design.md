@@ -1,7 +1,7 @@
 # learn-chess — Design Spec
 
 **Date:** 2026-06-11
-**Origin:** Idea call between Piyush Krishna and Andrea Lojelo (two recorded parts). Core insight: the best way to learn chess is not memorizing tricks but acquiring the *thinking process* — and Claude Code is the infinitely patient mentor to teach it. Inspired by the Judit Polgár documentary and Karpathy's "jagged LLMs" observation.
+**Origin:** Idea call between the author and a colleague (two recorded parts). Core insight: the best way to learn chess is not memorizing tricks but acquiring the *thinking process* — and Claude Code is the infinitely patient mentor to teach it. Inspired by the Judit Polgár documentary and Karpathy's "jagged LLMs" observation.
 
 ## Vision
 
