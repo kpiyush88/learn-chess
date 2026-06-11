@@ -31,6 +31,7 @@ let coached = true;           // false = suggestions collapsed (guess-first mode
 let revealedThisTurn = false; // player clicked "show suggestions" this turn
 let quiz = null;              // {answerSquares, explain, hint, tries}
 const GOOD_MOVE_CP = 50;
+const SOFT_MISTAKE_CP = 70;
 const STREAK_TO_FADE = 3;
 
 // ---------- helpers ----------
@@ -219,7 +220,7 @@ function renderCandidates() {
     const d = document.createElement('div');
     d.className = 'cand-card';
     d.style.setProperty('--c', COLORS[i]);
-    d.innerHTML = `<div class="head"><span class="chip"></span><span>${h.glyph} ${h.text} <code>${c.san}</code></span><span class="score">${scoreText(c)}</span></div>
+    d.innerHTML = `<div class="head"><span class="chip"></span><span>${h.glyph} ${h.text} <code>${c.san}</code></span><span class="score" title="Engine's estimate in pawns — positive is good for you">${scoreText(c)}</span></div>
       <div class="idea">${c.idea || 'Line: ' + c.pvSan.slice(0, 4).join(' · ')}</div>
       <div class="card-actions">
         <button data-act="preview">What happens if…?</button><button data-act="play">Play this</button>
@@ -370,6 +371,13 @@ function onSquareClick(square) {
     if (m) { chess.undo(); playUserMove(m.san); }
     return;
   }
+  if (board.selected && (!piece || piece.color !== 'w')) {
+    // clicked an unreachable square while a piece was selected — say so
+    pulseSquare(square, 'pulse-bad');
+    $('eval-line').textContent = `Your selected piece can't reach ${square} — the dotted squares show where it can go.`;
+    setTimeout(() => { if ($('eval-line').textContent.includes("can't reach")) $('eval-line').textContent = ''; }, 3000);
+    return;
+  }
   if (piece && piece.color === 'w') {
     board.selected = square;
     board.legalTargets = chess.moves({ square, verbose: true }).map(m => m.to);
@@ -387,6 +395,11 @@ async function playUserMove(san) {
   board.playMove(chess.fen(), m, USER_TRACE);
   $('candidate-cards').innerHTML = '';
   const h = humanSan(san);
+  const moveNo = Math.ceil(chess.history().length / 2);
+  const div = document.createElement('div');
+  div.className = 'move-divider';
+  div.textContent = `— move ${moveNo} —`;
+  $('stream').appendChild(div);
   addMsg('You', `${h.glyph} ${h.text} (${san})`, 'you');
   if (checkGameOver()) {
     await post('move', { player: 'user', san, fen: chess.fen(), gameOver: true, candidates: [] });
@@ -397,8 +410,25 @@ async function playUserMove(san) {
   const analysis = await engine.analyze(fen); // opponent to move
   const afterUserCp = analysis.length ? -cpFor(analysis[0]) : null;
   let blunder = null;
-  if (prevBestCp != null && afterUserCp != null && prevBestCp - afterUserCp >= MISTAKE_THRESHOLD_CP) {
-    blunder = { dropCp: prevBestCp - afterUserCp };
+  const dropNow = (prevBestCp != null && afterUserCp != null) ? prevBestCp - afterUserCp : null;
+  if (dropNow != null && dropNow >= SOFT_MISTAKE_CP && dropNow < MISTAKE_THRESHOLD_CP) {
+    const w = addMsg('Coach check', `That gave back about ${(dropNow / 100).toFixed(1)} pawns — not fatal, but worth a second look. `, 'warn-soft');
+    const b = document.createElement('button'); b.textContent = 'Take back';
+    b.onclick = async () => {
+      if (chess.turn() !== 'b' || pendingReply == null) return takeback();
+      resolvedSeqs.add(pendingReply.forSeq);
+      cancelPending();
+      chess.undo();
+      board.clearTrace();
+      refresh();
+      addMsg('System', 'Took back your last move.', 'system');
+      await post('takeback', { fen: chess.fen() });
+      computeUserCandidates();
+    };
+    w.appendChild(b);
+  }
+  if (dropNow != null && dropNow >= MISTAKE_THRESHOLD_CP) {
+    blunder = { dropCp: dropNow };
     const w = addMsg('Coach check', `That may have cost about ${(blunder.dropCp / 100).toFixed(1)} pawns. `, 'warn');
     const b = document.createElement('button'); b.textContent = 'Take back';
     b.onclick = async () => {
@@ -416,7 +446,7 @@ async function playUserMove(san) {
     w.appendChild(b);
   }
   // adaptive scaffolding: fade coaching on a streak of solid moves
-  const drop = (prevBestCp != null && afterUserCp != null) ? prevBestCp - afterUserCp : null;
+  const drop = dropNow;
   if (blunder) { streak = 0; coached = true; }
   else if (drop != null && drop <= GOOD_MOVE_CP) {
     streak++;
@@ -467,7 +497,7 @@ async function applyReply(forSeq, san, reasoning, source) {
   board.playMove(chess.fen(), m, CLAUDE_TRACE);
   setTimeout(applyThreatMarkers, 350); // after the slide animation settles
   const h = humanSan(san);
-  addMsg(source === 'mentor' ? 'Claude' : 'Engine (mentor away)', `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`);
+  addMsg(source === 'mentor' ? 'Claude' : 'Claude · played quickly, note on its way', `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`);
   await post('move', { player: 'claude', source, san, fen: chess.fen() });
   if (checkGameOver()) return;
   computeUserCandidates();
@@ -608,5 +638,6 @@ function startTour() {
   addMsg('System', 'Engine ready.', 'system');
   pollMentor();
   $('btn-new').click();
+  if (!localStorage.getItem('lc_tour_done')) $('legend').open = true; // first visit: notation help visible
   startTour();
 })();
