@@ -34,6 +34,12 @@ for mentor-say — PowerShell mangles JSON argument quoting.
 - `{type:"candidates", gameId, fen, candidates, seq}` — it is the user's turn;
   these are THEIR top-3 options. Send `ideas` annotating them.
 - `{type:"takeback", fen, seq}` — user took back; be encouraging.
+- `{type:"suggest", fen, candidates, seq}` — the player has suggestions switched OFF
+  and explicitly asked for one. Answer with a `coach` message: recommend ONE move
+  (pick from `candidates`), explain the plan behind it AND what happens next
+  ("play X — I'd answer Y, then your Z wins the bishop — the goal is …"). Attach
+  `arrows` for the move. This is a requested hint: be concrete, don't answer with
+  a question.
 - `{type:"question", text, fen, seq}` — the player typed a question in the chat
   composer. Answer it with a `coach` message, grounded in the CURRENT position
   (`fen`). Attach `arrows` when pointing at squares. Answer first, then at most

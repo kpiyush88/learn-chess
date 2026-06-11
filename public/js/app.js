@@ -33,6 +33,7 @@ let coached = true;           // false = suggestions collapsed (guess-first mode
 let revealedThisTurn = false; // player clicked "show suggestions" this turn
 let quiz = null;              // {answerSquares, explain, hint, tries}
 let mentorshipOn = localStorage.getItem('lc_mentorship') !== 'off';
+let suggestionsOn = localStorage.getItem('lc_suggestions') !== 'off';
 const GOOD_MOVE_CP = 50;
 const SOFT_MISTAKE_CP = 70;
 const STREAK_TO_FADE = 3;
@@ -72,13 +73,14 @@ function pvToSan(fen, pvUci, plies = 6) {
   return sans;
 }
 
-function addMsg(who, text, cls = '') {
+/** where: 'stream' (right: mentorship) or 'log' (left: the game story). */
+function addMsg(who, text, cls = '', where = 'stream') {
   const d = document.createElement('div');
   d.className = 'msg ' + cls;
   d.innerHTML = `<span class="who">${who}</span>`;
   d.appendChild(document.createTextNode(text));
-  $('stream').appendChild(d);
-  $('stream').scrollTop = $('stream').scrollHeight;
+  $(where).appendChild(d);
+  $(where).scrollTop = $(where).scrollHeight;
   return d;
 }
 
@@ -88,7 +90,7 @@ function removeThinking() { if (thinkingMsg) { thinkingMsg.remove(); thinkingMsg
 function startNoteWait(forSeq) {
   clearNoteWait();
   if (!mentorshipOn) return;
-  thinkingMsg = addMsg('Claude', '', 'thinking');
+  thinkingMsg = addMsg('Claude', '', 'thinking', 'log');
   thinkingMsg.insertAdjacentHTML('beforeend',
     `is writing a note about this exchange<span class="dots"><span>.</span><span>.</span><span>.</span></span>`);
   notePending = { forSeq, timer: setTimeout(clearNoteWait, NOTE_WINDOW_MS) };
@@ -166,7 +168,8 @@ function showStoryPanel(on) {
   $('story').hidden = !on;
   $('candidate-cards').style.display = on ? 'none' : '';
   $('legend').style.display = on ? 'none' : '';
-  $('candidates-title').textContent = on ? 'Watching the future' : 'Your options';
+  $('candidates-title').innerHTML = (on ? 'Watching the future' : 'Your options') + ' <span class="caret">▾</span>';
+  if (on) $('candidates').classList.remove('collapsed'); // previews need the panel open
 }
 
 function refresh() {
@@ -264,9 +267,29 @@ async function computeUserCandidates() {
   await post('candidates', { fen, candidates: userCandidates.map(({ san, scoreCp, mate, pvSan }) => ({ san, scoreCp, mate, pvSan })) });
 }
 
+async function askSuggestion() {
+  addMsg('You', 'What would you play here — and what comes after?', 'you');
+  await post('suggest', {
+    fen: chess.fen(),
+    candidates: userCandidates.map(({ san, scoreCp, mate, pvSan }) => ({ san, scoreCp, mate, pvSan })),
+  });
+}
+
 function renderCandidates() {
   const wrap = $('candidate-cards');
   wrap.innerHTML = '';
+  if (!suggestionsOn) {
+    board.clearArrows();
+    const d = document.createElement('div');
+    d.id = 'suggest-off';
+    d.innerHTML = `<p>Suggestions are off — you're finding your own moves. Stuck?</p>`;
+    const b = document.createElement('button');
+    b.textContent = '💡 Ask Claude for a suggestion';
+    b.onclick = askSuggestion;
+    d.appendChild(b);
+    wrap.appendChild(d);
+    return;
+  }
   if (!coached && !revealedThisTurn) {
     board.clearArrows();
     const d = document.createElement('div');
@@ -479,8 +502,8 @@ async function playUserMove(san) {
   const div = document.createElement('div');
   div.className = 'move-divider';
   div.textContent = `— move ${moveNo} —`;
-  $('stream').appendChild(div);
-  addMsg('You', `${h.glyph} ${h.text} (${san})`, 'you');
+  $('log').appendChild(div);
+  addMsg('You', `${h.glyph} ${h.text} (${san})`, 'you', 'log');
   if (checkGameOver()) {
     await post('move', { player: 'user', san, fen: chess.fen(), gameOver: true, candidates: [] });
     return;
@@ -540,7 +563,7 @@ function engineReply(forSeq) {
 }
 
 async function applyReply(forSeq, san, reasoning, source, extra = {}) {
-  if (resolvedSeqs.has(forSeq) || chess.turn() !== 'b') { if (reasoning) { clearNoteWait(); addMsg('Claude', reasoning); } return; }
+  if (resolvedSeqs.has(forSeq) || chess.turn() !== 'b') { if (reasoning) { clearNoteWait(); addMsg('Claude', reasoning, '', 'log'); } return; }
   let m = null;
   try { m = san ? chess.move(san) : null; } catch { m = null; }
   if (!m) return;
@@ -551,7 +574,7 @@ async function applyReply(forSeq, san, reasoning, source, extra = {}) {
   board.playMove(chess.fen(), m, CLAUDE_TRACE);
   setTimeout(applyThreatMarkers, 350); // after the slide animation settles
   const h = humanSan(san);
-  addMsg(mentorshipOn ? 'Claude' : 'Engine', `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`);
+  addMsg(mentorshipOn ? 'Claude' : 'Engine', `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`, '', 'log');
   const moveSeq = await post('move', { player: 'claude', source, san, fen: chess.fen(), ...extra });
   if (checkGameOver()) return;
   if (!reasoning) startNoteWait(moveSeq); // mentor narrates this move shortly
@@ -568,7 +591,7 @@ async function pollMentor() {
       if (m.gameId && gameId && m.gameId !== gameId) continue;
       if (m.arrows && Array.isArray(m.arrows)) board.setMentorArrows(m.arrows);
       if (m.type === 'reply') applyReply(m.forSeq, m.move, m.reasoning, 'mentor');
-      else if (m.type === 'coach' || m.type === 'narrate') { clearNoteWait(); addMsg('Claude', m.text); }
+      else if (m.type === 'coach' || m.type === 'narrate') { clearNoteWait(); addMsg('Claude', m.text, '', m.type === 'narrate' ? 'log' : 'stream'); }
       else if (m.type === 'quiz') {
         if (!mentorshipOn) continue;
         quiz = { answerSquares: m.answerSquares || [], explain: m.explain || '', hint: m.hint, tries: 0 };
@@ -608,7 +631,7 @@ async function pollMentor() {
 function checkGameOver() {
   if (!chess.isGameOver()) return false;
   const why = chess.isCheckmate() ? (chess.turn() === 'w' ? 'Checkmate — Claude wins.' : 'Checkmate — you win!') : 'Draw.';
-  addMsg('System', why + ' Press New game to play again.', 'system');
+  addMsg('System', why + ' Press New game to play again.', 'system', 'log');
   return true;
 }
 
@@ -626,7 +649,7 @@ async function takeback() {
   for (let i = 0; i < undos; i++) chess.undo();
   board.clearTrace();
   refresh();
-  addMsg('System', undos === 2 ? 'Took back the last exchange — your move again.' : 'Took back your last move.', 'system');
+  addMsg('System', undos === 2 ? 'Took back the last exchange — your move again.' : 'Took back your last move.', 'system', 'log');
   await post('takeback', { fen: chess.fen() });
   computeUserCandidates();
 }
@@ -638,8 +661,8 @@ $('btn-new').onclick = async () => {
   userCandidates = []; $('candidate-cards').innerHTML = '';
   streak = 0; coached = true; revealedThisTurn = false; quiz = null;
   board.clearArrows(); board.clearTrace();
-  exitGhost(); $('stream').innerHTML = ''; refresh();
-  addMsg('System', `New game ${gameId}. You are White — pick one of the options below, or click a piece to play your own move. Open "What do Nf3, Bb5 mean?" if the move names look cryptic.`, 'system');
+  exitGhost(); $('stream').innerHTML = ''; $('log').innerHTML = ''; refresh();
+  addMsg('System', `New game ${gameId}. You are White — click a piece to move, or use the suggested options. Your moves and mine tell their story here.`, 'system', 'log');
   await post('newgame', { fen: chess.fen(), knownConcepts: getConcepts().map(c => c.name) });
   computeUserCandidates();
 };
@@ -654,6 +677,19 @@ $('btn-mentorship').onclick = () => {
     : 'Mentorship off — fast engine replies, no coaching. Flip it back anytime.', 'system');
 };
 $('btn-mentorship').textContent = `🎓 Mentorship: ${mentorshipOn ? 'On' : 'Off'}`;
+
+$('btn-suggestions').onclick = () => {
+  suggestionsOn = !suggestionsOn;
+  localStorage.setItem('lc_suggestions', suggestionsOn ? 'on' : 'off');
+  $('btn-suggestions').textContent = `💡 Suggestions: ${suggestionsOn ? 'On' : 'Off'}`;
+  addMsg('System', suggestionsOn
+    ? 'Suggestions are back on — three ideas every turn.'
+    : 'Suggestions off — find your own moves. Ask me for one any time you\'re stuck.', 'system');
+  if (!ghost) renderCandidates();
+};
+$('btn-suggestions').textContent = `💡 Suggestions: ${suggestionsOn ? 'On' : 'Off'}`;
+
+$('candidates-title').onclick = () => $('candidates').classList.toggle('collapsed');
 
 // ---------- ask-Claude composer ----------
 $('ask').onsubmit = async e => {

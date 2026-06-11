@@ -17,11 +17,16 @@
     <button id="btn-new">New game</button>
     <button id="btn-takeback">Take back</button>
     <button id="btn-flip">Flip</button>
+    <button id="btn-suggestions" title="When off: no move suggestions — ask for one whenever you want">💡 Suggestions: On</button>
     <button id="btn-mentorship" title="When off: instant engine replies, no coaching">🎓 Mentorship: On</button>
     <span id="mentor-status" title="Mentor status"><span class="dot"></span> <span id="mentor-status-text">Claude is away — engine fills in</span></span>
   </div>
 </header>
 <main>
+  <aside id="log-wrap">
+    <h2>The game so far</h2>
+    <div id="log"></div>
+  </aside>
   <section id="board-wrap">
     <div id="board-frame">
       <div id="board"></div>
@@ -35,7 +40,8 @@
       <ul id="tray-list"></ul>
     </details>
     <section id="candidates">
-      <h2 id="candidates-title">Your options</h2>
+      <h2 id="candidates-title" class="collapser">Your options <span class="caret">▾</span></h2>
+      <div id="candidates-body">
       <div id="story" hidden>
         <div id="story-dots" aria-hidden="true"></div>
         <p id="story-caption"></p>
@@ -53,6 +59,7 @@
         <p class="legend-pieces">♘ <b>N</b> Knight · ♗ <b>B</b> Bishop · ♖ <b>R</b> Rook · ♕ <b>Q</b> Queen · ♔ <b>K</b> King · no letter = pawn</p>
         <p>An <b>x</b> means a capture, <b>O-O</b> is castling, <b>+</b> is check. So <b>Nf3</b> just means "Knight moves to the f3 square".</p>
       </details>
+      </div>
     </section>
     <section id="stream-wrap">
       <h2>Mentor</h2>
