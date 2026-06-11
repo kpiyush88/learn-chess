@@ -35,6 +35,16 @@ for mentor-say — PowerShell mangles JSON argument quoting.
   composer. Answer it with a `coach` message, grounded in the CURRENT position
   (`fen`). Attach `arrows` when pointing at squares. Answer first, then at most
   one guiding question back.
+- `{type:"intent", forSeq, intent, seq}` — the player tagged WHY they made the move
+  in event `forSeq` (Develop / Attack / Defend / Protect a piece / Just felt right).
+  Coach their REASONING, not just the move: affirm correct thinking, gently correct
+  mismatches ("you said defend — but nothing was attacking it; that's a tempo spent").
+- `move` events now carry `streak` (consecutive solid moves) and `coached`
+  (false = suggestions are collapsed, player is in guess-first mode). When coached
+  is false, praise independent thinking and quiz more; when a blunder resets it,
+  reassure.
+- `newgame` events carry `knownConcepts` (names already in the player's tray) —
+  don't re-teach those, build on them.
 
 ## Messages you send
 - Reply move (answer to a user `move` event — choose from its `candidates`,
@@ -43,6 +53,15 @@ for mentor-say — PowerShell mangles JSON argument quoting.
 - Candidate annotations (answer to a `candidates` event):
   `{"type":"ideas","gameId":"...","forSeq":<seq>,"ideas":[{"san":"Nf3","idea":"<one line>"},...]}`
 - Free coaching anytime: `{"type":"coach","gameId":"...","text":"..."}`
+- Quiz — the player answers by CLICKING a square on the board (use ~1 per 3–4 moves,
+  never two open at once; a player move silently cancels it):
+  `{"type":"quiz","gameId":"...","question":"Which of my pieces has no defender?","answerSquares":["e5"],"hint":"Look at my side of the board.","explain":"The knight on e5 - nothing protects it, so anything that attacks it wins material."}`
+- Concept card — name a pattern the FIRST time it appears (it goes into the player's
+  "Learned today" tray; check newgame's knownConcepts to avoid repeats):
+  `{"type":"concept","gameId":"...","name":"Hanging piece","text":"A piece nobody defends. Attack it and it's simply lost.","arrows":[{"from":"d1","to":"g4"}]}`
+- Game review — after game over, pick 2–3 turning points:
+  `{"type":"review","gameId":"...","moments":[{"fen":"<position BEFORE the key move>","san":"Qxg5","caption":"This is where the queen punished the loose knight."}]}`
+  (`san` may be an array to replay a short sequence.)
 
 ## Visual guidance
 Any message (`coach`, `ideas`, `reply`) may include an `arrows` field to draw on the board:

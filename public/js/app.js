@@ -22,10 +22,16 @@ let lastMentorTs = 0;
 let userCandidates = [];      // [{san, uci, scoreCp, mate, pvSan}]
 let prevBestCp = null;        // best eval (user perspective) before user's move
 let pendingReply = null;      // {forSeq, timer, analysis}
-let ghost = null;             // {fens:[], moves:[], idx, label}
+let ghost = null;             // {fens:[], moves:[], idx, customCaption?}
 let ghostTimer = null;
 let thinkingMsg = null;       // the pulsing "Claude is thinking" stream element
 let resolvedSeqs = new Set(); // event seqs whose reply move was already applied
+let streak = 0;               // consecutive solid moves (within 50cp of best)
+let coached = true;           // false = suggestions collapsed (guess-first mode)
+let revealedThisTurn = false; // player clicked "show suggestions" this turn
+let quiz = null;              // {answerSquares, explain, hint, tries}
+const GOOD_MOVE_CP = 50;
+const STREAK_TO_FADE = 3;
 
 // ---------- helpers ----------
 async function post(type, payload) {
@@ -81,6 +87,68 @@ function showThinking(teaser) {
 }
 function removeThinking() { if (thinkingMsg) { thinkingMsg.remove(); thinkingMsg = null; } }
 
+// ---------- learned-today tray ----------
+function getConcepts() { try { return JSON.parse(sessionStorage.getItem('concepts') || '[]'); } catch { return []; } }
+function addConcept(name, text) {
+  const all = getConcepts();
+  if (!all.some(c => c.name === name)) { all.push({ name, text }); sessionStorage.setItem('concepts', JSON.stringify(all)); }
+  renderTray();
+}
+function renderTray() {
+  const all = getConcepts();
+  $('tray-count').textContent = all.length;
+  $('tray').style.display = all.length ? '' : 'none';
+  $('tray-list').innerHTML = all.map(c => `<li><b>${c.name}</b> — ${c.text}</li>`).join('');
+}
+
+// ---------- intent chips (self-explanation) ----------
+const INTENTS = ['Develop', 'Attack', 'Defend', 'Protect a piece', 'Just felt right'];
+function addIntentChips(forSeq) {
+  const d = document.createElement('div');
+  d.className = 'msg chips';
+  d.innerHTML = `<span class="who">What was your idea?</span>`;
+  INTENTS.forEach(intent => {
+    const b = document.createElement('button');
+    b.textContent = intent;
+    b.onclick = async () => {
+      d.remove();
+      addMsg('You', `My idea: ${intent.toLowerCase()}`, 'you');
+      await post('intent', { forSeq, intent });
+    };
+    d.appendChild(b);
+  });
+  $('stream').appendChild(d);
+  $('stream').scrollTop = $('stream').scrollHeight;
+  return d;
+}
+
+// ---------- quiz (answer by clicking the board) ----------
+function pulseSquare(sq, cls) {
+  const el = board.squareEl(sq);
+  if (!el) return;
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), 1100);
+}
+function handleQuizClick(square) {
+  if (quiz.answerSquares.includes(square)) {
+    pulseSquare(square, 'pulse-good');
+    addMsg('Claude', `✓ Exactly — ${square}. ${quiz.explain}`);
+    quiz = null;
+    $('eval-line').textContent = '';
+  } else {
+    quiz.tries++;
+    pulseSquare(square, 'pulse-bad');
+    if (quiz.tries >= 2) {
+      quiz.answerSquares.forEach(s => pulseSquare(s, 'pulse-good'));
+      addMsg('Claude', `It was ${quiz.answerSquares.join(' and ')}. ${quiz.explain}`);
+      quiz = null;
+      $('eval-line').textContent = '';
+    } else {
+      addMsg('Claude', quiz.hint || 'Not that one — look again.');
+    }
+  }
+}
+
 function refresh() {
   board.render(ghost ? ghost.fens[ghost.idx] : chess.fen());
   $('story').hidden = !ghost;
@@ -88,6 +156,7 @@ function refresh() {
 
 // ---------- candidates for the user ----------
 async function computeUserCandidates() {
+  revealedThisTurn = false;
   $('candidate-cards').innerHTML = '<div class="msg system">engine thinking…</div>';
   const fen = chess.fen();
   const analysis = await engine.analyze(fen);
@@ -104,6 +173,18 @@ async function computeUserCandidates() {
 function renderCandidates() {
   const wrap = $('candidate-cards');
   wrap.innerHTML = '';
+  if (!coached && !revealedThisTurn) {
+    board.clearArrows();
+    const d = document.createElement('div');
+    d.id = 'guess-first';
+    d.innerHTML = `<p>🔥 You're on a ${streak}-move streak — think it through yourself first.</p>`;
+    const b = document.createElement('button');
+    b.textContent = '🤔 Show suggestions anyway';
+    b.onclick = () => { revealedThisTurn = true; renderCandidates(); };
+    d.appendChild(b);
+    wrap.appendChild(d);
+    return;
+  }
   board.drawArrows(userCandidates.map((c, i) => ({ from: c.uci.slice(0, 2), to: c.uci.slice(2, 4), color: COLORS[i] })));
   userCandidates.forEach((c, i) => {
     const h = humanSan(c.san);
@@ -122,9 +203,44 @@ function renderCandidates() {
 }
 
 // ---------- story preview: a narrated "what happens if…" walkthrough ----------
+/** Replay a single review moment through the story player. */
+function replayMoment(mo) {
+  exitGhost();
+  const c = new Chess(mo.fen);
+  const fens = [mo.fen], moves = [];
+  const sans = Array.isArray(mo.san) ? mo.san : [mo.san];
+  for (const san of sans) {
+    let m = null;
+    try { m = c.move(san); } catch { break; }
+    if (!m) break;
+    fens.push(c.fen()); moves.push(m);
+  }
+  if (!moves.length) return;
+  ghost = { fens, moves, idx: 0, customCaption: mo.caption };
+  board.ghost = true;
+  board.clearArrows();
+  $('story').hidden = false;
+  board.render(fens[0]);
+  storyCaption();
+  ghostTimer = setInterval(() => {
+    if (!ghost || ghost.idx >= ghost.moves.length) { clearInterval(ghostTimer); ghostTimer = null; return; }
+    ghostStep(1);
+  }, GHOST_STEP_MS);
+}
+
 function storyCaption() {
   if (!ghost) return;
   const cap = $('story-caption');
+  if (ghost.customCaption) {
+    cap.classList.remove('swap'); void cap.offsetWidth;
+    const m = ghost.idx > 0 ? ghost.moves[ghost.idx - 1] : null;
+    const h = m ? humanSan(m.san) : null;
+    cap.innerHTML = (m ? `${h.glyph} ${h.text} (${m.san}) — ` : '') + ghost.customCaption +
+      `<span class="note">↺ replay or ✓ Got it to return to the live board.</span>`;
+    cap.classList.add('swap');
+    $('story-dots').innerHTML = ghost.moves.map((_, i) => `<i class="${i < ghost.idx ? 'on' : ''}"></i>`).join('');
+    return;
+  }
   let html;
   if (ghost.idx === 0) {
     const h = humanSan(ghost.moves[0].san);
@@ -215,6 +331,7 @@ $('story-done').onclick = exitGhost;
 // ---------- user move ----------
 function onSquareClick(square) {
   if (ghost) { exitGhost(); return; }
+  if (quiz) { handleQuizClick(square); return; }
   if (chess.turn() !== 'w' || pendingReply) return;
   const piece = chess.get(square);
   if (board.selected && board.legalTargets.includes(square)) {
@@ -236,6 +353,7 @@ async function playUserMove(san) {
   let m = null;
   try { m = chess.move(san); } catch { m = null; }
   if (!m) return;
+  quiz = null; // moving on cancels any open quiz
   board.selected = null; board.legalTargets = [];
   board.clearArrows();
   board.playMove(chess.fen(), m, USER_TRACE);
@@ -269,8 +387,20 @@ async function playUserMove(san) {
     };
     w.appendChild(b);
   }
+  // adaptive scaffolding: fade coaching on a streak of solid moves
+  const drop = (prevBestCp != null && afterUserCp != null) ? prevBestCp - afterUserCp : null;
+  if (blunder) { streak = 0; coached = true; }
+  else if (drop != null && drop <= GOOD_MOVE_CP) {
+    streak++;
+    if (streak === STREAK_TO_FADE && coached) {
+      coached = false;
+      addMsg('System', `🔥 ${STREAK_TO_FADE} solid moves in a row — I'll step back and let you think. Suggestions stay one click away.`, 'system');
+    }
+  } else { streak = 0; }
+
   const candidates = analysis.map(c => ({ san: pvToSan(fen, c.pv, 1)[0], scoreCp: c.scoreCp, mate: c.mate, pvSan: pvToSan(fen, c.pv) }));
-  const seq = await post('move', { player: 'user', san, fen, blunder, candidates });
+  const seq = await post('move', { player: 'user', san, fen, blunder, candidates, streak, coached });
+  addIntentChips(seq);
 
   const mentorOnline = Date.now() - lastMentorTs < MENTOR_ONLINE_WINDOW_MS;
   const timeout = mentorOnline ? MENTOR_REPLY_TIMEOUT_ONLINE_MS : MENTOR_REPLY_TIMEOUT_AWAY_MS;
@@ -323,6 +453,27 @@ async function pollMentor() {
       if (m.arrows && Array.isArray(m.arrows)) board.setMentorArrows(m.arrows);
       if (m.type === 'reply') applyReply(m.forSeq, m.move, m.reasoning, 'mentor');
       else if (m.type === 'coach') addMsg('Claude', m.text);
+      else if (m.type === 'quiz') {
+        quiz = { answerSquares: m.answerSquares || [], explain: m.explain || '', hint: m.hint, tries: 0 };
+        addMsg('Claude', `🧩 ${m.question}`, 'quiz');
+        $('eval-line').textContent = '🧩 Answer by clicking a square on the board.';
+      }
+      else if (m.type === 'concept') {
+        const d = addMsg('Claude', '', 'concept');
+        d.insertAdjacentHTML('beforeend', `<b>${m.name}</b> — ${m.text}`);
+        addConcept(m.name, m.text);
+      }
+      else if (m.type === 'review') {
+        addMsg('Claude', 'Game review — click each moment to replay it on the board:');
+        (m.moments || []).forEach((mo, i) => {
+          const d = addMsg('Claude', '', 'review');
+          const b = document.createElement('button');
+          b.textContent = `▶ Moment ${i + 1}`;
+          b.onclick = () => replayMoment(mo);
+          d.appendChild(b);
+          d.appendChild(document.createTextNode(' ' + (mo.caption || '')));
+        });
+      }
       else if (m.type === 'ideas') {
         for (const idea of m.ideas || []) {
           const c = userCandidates.find(c => c.san === idea.san);
@@ -360,10 +511,11 @@ $('btn-new').onclick = async () => {
   cancelPending();
   gameId = crypto.randomUUID().slice(0, 8);
   userCandidates = []; $('candidate-cards').innerHTML = '';
+  streak = 0; coached = true; revealedThisTurn = false; quiz = null;
   board.clearArrows(); board.clearTrace();
   exitGhost(); $('stream').innerHTML = ''; refresh();
   addMsg('System', `New game ${gameId}. You are White — pick one of the options below, or click a piece to play your own move. Open "What do Nf3, Bb5 mean?" if the move names look cryptic.`, 'system');
-  await post('newgame', { fen: chess.fen() });
+  await post('newgame', { fen: chess.fen(), knownConcepts: getConcepts().map(c => c.name) });
   computeUserCandidates();
 };
 $('btn-takeback').onclick = takeback;
@@ -383,6 +535,7 @@ $('ask').onsubmit = async e => {
 // ---------- boot ----------
 (async function boot() {
   refresh();
+  renderTray();
   addMsg('System', 'Loading engine…', 'system');
   await engine.init();
   addMsg('System', 'Engine ready.', 'system');
