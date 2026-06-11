@@ -190,11 +190,15 @@ function engineFallbackReply(forSeq) {
 }
 
 async function applyReply(forSeq, san, reasoning, source) {
-  if (resolvedSeqs.has(forSeq)) { if (reasoning) addMsg('Claude', reasoning); return; }
-  if (pendingReply && pendingReply.forSeq === forSeq) { clearTimeout(pendingReply.timer); pendingReply = null; }
+  if (resolvedSeqs.has(forSeq) || chess.turn() !== 'b') { if (reasoning) addMsg('Claude', reasoning); return; }
   let m = null;
-  try { m = chess.move(san); } catch { m = null; }
-  if (!m) { addMsg('System', `mentor reply ${san} was not legal here — asking engine`, 'system warn'); engineFallbackReply(forSeq); return; }
+  try { m = san ? chess.move(san) : null; } catch { m = null; }
+  if (!m) {
+    if (source === 'mentor') { addMsg('System', `mentor reply ${san} was not legal here — asking engine`, 'system warn'); engineFallbackReply(pendingReply ? pendingReply.forSeq : forSeq); }
+    return;
+  }
+  // the reply answers whatever turn was pending, even if forSeq was off
+  if (pendingReply) { resolvedSeqs.add(pendingReply.forSeq); clearTimeout(pendingReply.timer); pendingReply = null; }
   resolvedSeqs.add(forSeq);
   board.lastMove = m;
   $('eval-line').textContent = '';
