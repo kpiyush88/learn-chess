@@ -5,8 +5,9 @@ import { Board } from '/js/board.js';
 const COLORS = ['#2e7d32', '#1565c0', '#8e24aa'];
 const USER_TRACE = 'rgba(205, 210, 60, .9)';
 const CLAUDE_TRACE = 'rgba(179, 136, 255, .9)';
-const MENTOR_REPLY_TIMEOUT_ON_MS = 90000;  // mentorship on: every reply must carry narration
-const MENTOR_REPLY_TIMEOUT_OFF_MS = 2500;  // mentorship off: just play fast
+const REPLY_BEAT_MS = 1100;       // small "thinking" beat before the engine reply lands
+const REPLY_BEAT_OFF_MS = 400;    // mentorship off: near-instant
+const NOTE_WINDOW_MS = 75000;     // how long we show "writing a note…" before giving up quietly
 const MENTOR_ONLINE_WINDOW_MS = 3 * 60 * 1000;
 const MISTAKE_THRESHOLD_CP = 150;
 const GHOST_STEP_MS = 1000;
@@ -21,7 +22,8 @@ let mentorSince = 0;          // mentor.jsonl cursor
 let lastMentorTs = 0;
 let userCandidates = [];      // [{san, uci, scoreCp, mate, pvSan}]
 let prevBestCp = null;        // best eval (user perspective) before user's move
-let pendingReply = null;      // {forSeq, timer, analysis}
+let pendingReply = null;      // {forSeq, timer, analysis} — brief beat before the engine reply
+let notePending = null;       // {forSeq, timer} — move played, mentor narration on its way
 let ghost = null;             // {fens:[], moves:[], idx, customCaption?}
 let ghostTimer = null;
 let thinkingMsg = null;       // the pulsing "Claude is thinking" stream element
@@ -80,14 +82,23 @@ function addMsg(who, text, cls = '') {
   return d;
 }
 
-function showThinking(teaser) {
-  removeThinking();
+function removeThinking() { if (thinkingMsg) { thinkingMsg.remove(); thinkingMsg = null; } }
+
+/** Move is on the board; mentor narration arrives out-of-band. Show a quiet indicator. */
+function startNoteWait(forSeq) {
+  clearNoteWait();
+  if (!mentorshipOn) return;
   thinkingMsg = addMsg('Claude', '', 'thinking');
   thinkingMsg.insertAdjacentHTML('beforeend',
-    `is reading your move<span class="dots"><span>.</span><span>.</span><span>.</span></span>` +
-    (teaser ? `<div class="teaser">${teaser}</div>` : ''));
+    `is writing a note about this exchange<span class="dots"><span>.</span><span>.</span><span>.</span></span>`);
+  notePending = { forSeq, timer: setTimeout(clearNoteWait, NOTE_WINDOW_MS) };
+  setMentorStatus();
 }
-function removeThinking() { if (thinkingMsg) { thinkingMsg.remove(); thinkingMsg = null; } }
+function clearNoteWait() {
+  if (notePending) { clearTimeout(notePending.timer); notePending = null; }
+  removeThinking();
+  setMentorStatus();
+}
 
 // ---------- learned-today tray ----------
 function getConcepts() { try { return JSON.parse(sessionStorage.getItem('concepts') || '[]'); } catch { return []; } }
@@ -180,14 +191,66 @@ function setMentorStatus() {
   const online = Date.now() - lastMentorTs < MENTOR_ONLINE_WINDOW_MS;
   $('mentor-status').classList.toggle('online', online);
   $('mentor-status-text').textContent = pendingReply
-    ? 'Claude is thinking…'
+    ? 'Claude is replying…'
+    : notePending ? 'Claude played — note on its way'
     : online ? 'Claude is at the board' : 'Claude is away — engine fills in';
 }
 
 // ---------- candidates for the user ----------
+const PIECE_WORD = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+
+/** Guess WHY this move, in a learner's words, from the move itself + the position before it. */
+function goalOf(m, before) {
+  if (!m) return '';
+  if (m.san.startsWith('O-O')) return 'tuck your king away safely and connect your rooks';
+  if (m.captured) return `win my ${PIECE_WORD[m.captured]} on ${m.to}`;
+  if (before.isAttacked(m.from, 'b') && !before.isAttacked(m.from, 'w'))
+    return `rescue your ${PIECE_WORD[m.piece]} — it was under attack with no defender`;
+  if (m.san.includes('+')) return 'put my king in check and force me to react';
+  if ((m.piece === 'n' || m.piece === 'b') && m.from[1] === '1') return 'develop a piece off the back rank toward the action';
+  if (m.piece === 'p' && ['d4', 'e4', 'c4', 'd5', 'e5', 'f4'].includes(m.to)) return 'claim space in the centre — the squares every piece fights over';
+  if (m.piece === 'q') return 'bring your queen into the game';
+  if (m.piece === 'r') return 'put your rook on a more useful file';
+  if (m.piece === 'k') return 'step your king somewhere safer';
+  return 'improve your position quietly';
+}
+
+/** Narrate the engine line as a consequence story: do this → I answer that → here's where you land. */
+function storyOf(moves, cand) {
+  if (!moves.length) return '';
+  const bits = [];
+  const cap = m => m.captured ? `, ${m.color === 'w' ? 'capturing my' : 'taking your'} ${PIECE_WORD[m.captured]}` : '';
+  bits.push(`You'd play ${humanSan(moves[0].san).text}${cap(moves[0])}.`);
+  if (moves[1]) bits.push(`My best answer is ${humanSan(moves[1].san).text}${cap(moves[1])}.`);
+  if (moves[2]) bits.push(`Then you'd follow with ${humanSan(moves[2].san).text}${cap(moves[2])}.`);
+  const cp = cpFor(cand);
+  let verdict;
+  if (cand.mate != null) verdict = cand.mate > 0 ? `This forces checkmate in ${cand.mate}!` : `Careful — this walks into a forced mate.`;
+  else if (cp > 120) verdict = 'After all that, you come out clearly ahead.';
+  else if (cp > 40) verdict = 'That exchange leaves you a little better off.';
+  else if (cp > -40) verdict = 'The game stays roughly balanced — a safe, solid choice.';
+  else if (cp > -120) verdict = 'Careful: this line leaves me slightly better.';
+  else verdict = 'This one hands me a real advantage.';
+  return bits.join(' ') + ' ' + verdict;
+}
+
+/** Fill each candidate with a local goal + consequence story (instant; mentor may enrich later). */
+function annotateCandidates(fen) {
+  const before = new Chess(fen);
+  for (const c of userCandidates) {
+    const sim = new Chess(fen);
+    const moves = [];
+    for (const san of c.pvSan) {
+      try { const m = sim.move(san); if (!m) break; moves.push(m); } catch { break; }
+    }
+    c.goal = goalOf(moves[0], before);
+    c.story = storyOf(moves, c);
+  }
+}
+
 async function computeUserCandidates() {
   revealedThisTurn = false;
-  $('candidate-cards').innerHTML = '<div class="msg system">engine thinking…</div>';
+  $('candidate-cards').innerHTML = '<div class="msg system">reading the position…</div>';
   const fen = chess.fen();
   const analysis = await engine.analyze(fen);
   if (fen !== chess.fen()) return; // stale
@@ -195,6 +258,7 @@ async function computeUserCandidates() {
     const sans = pvToSan(fen, c.pv);
     return { san: sans[0], uci: c.pv[0], scoreCp: c.scoreCp, mate: c.mate, pvSan: sans };
   }).filter(c => c.san);
+  annotateCandidates(fen);
   prevBestCp = userCandidates.length ? cpFor(userCandidates[0]) : null;
   renderCandidates();
   await post('candidates', { fen, candidates: userCandidates.map(({ san, scoreCp, mate, pvSan }) => ({ san, scoreCp, mate, pvSan })) });
@@ -217,15 +281,30 @@ function renderCandidates() {
   }
   board.drawArrows(userCandidates.map((c, i) => ({ from: c.uci.slice(0, 2), to: c.uci.slice(2, 4), color: COLORS[i] })));
   userCandidates.forEach((c, i) => {
+    if (c.open === undefined) c.open = i === 0; // first option starts expanded
     const h = humanSan(c.san);
     const d = document.createElement('div');
-    d.className = 'cand-card';
+    d.className = 'cand-card' + (c.open ? ' open' : '');
     d.style.setProperty('--c', COLORS[i]);
-    d.innerHTML = `<div class="head"><span class="chip"></span><span>${h.glyph} ${h.text} <code>${c.san}</code></span><span class="score" title="Engine's estimate in pawns — positive is good for you">${scoreText(c)}</span></div>
-      <div class="idea">${c.idea || 'Line: ' + c.pvSan.slice(0, 4).join(' · ')}</div>
-      <div class="card-actions">
-        <button data-act="preview">What happens if…?</button><button data-act="play">Play this</button>
-      </div>`;
+    d.innerHTML = `<button class="head" aria-expanded="${c.open}">
+        <span class="chip"></span><span class="name">${h.glyph} ${h.text} <code>${c.san}</code></span>
+        <span class="score" title="Engine's estimate in pawns — positive is good for you">${scoreText(c)}</span>
+        <span class="caret">▾</span>
+      </button>
+      <div class="goal">${c.goal ? '🎯 ' + c.goal : ''}</div>
+      <div class="body"><div class="body-inner">
+        <p class="story">${c.story || ''}</p>
+        ${c.idea ? `<p class="idea">💬 ${c.idea}</p>` : ''}
+        <p class="line">The line: ${c.pvSan.slice(0, 6).join(' · ')}</p>
+        <div class="card-actions">
+          <button data-act="preview">▶ Watch it play out</button><button data-act="play">Play this</button>
+        </div>
+      </div></div>`;
+    d.querySelector('.head').onclick = () => {
+      c.open = !c.open;
+      d.classList.toggle('open', c.open);
+      d.querySelector('.head').setAttribute('aria-expanded', c.open);
+    };
     d.querySelector('[data-act=preview]').onclick = e => { e.stopPropagation(); startGhost(c, i); };
     d.querySelector('[data-act=play]').onclick = e => { e.stopPropagation(); exitGhost(); playUserMove(c.san); };
     wrap.appendChild(d);
@@ -415,35 +494,14 @@ async function playUserMove(san) {
   if (dropNow != null && dropNow >= SOFT_MISTAKE_CP && dropNow < MISTAKE_THRESHOLD_CP) {
     const w = addMsg('Coach check', `That gave back about ${(dropNow / 100).toFixed(1)} pawns — not fatal, but worth a second look. `, 'warn-soft');
     const b = document.createElement('button'); b.textContent = 'Take back';
-    b.onclick = async () => {
-      if (chess.turn() !== 'b' || pendingReply == null) return takeback();
-      resolvedSeqs.add(pendingReply.forSeq);
-      cancelPending();
-      chess.undo();
-      board.clearTrace();
-      refresh();
-      addMsg('System', 'Took back your last move.', 'system');
-      await post('takeback', { fen: chess.fen() });
-      computeUserCandidates();
-    };
+    b.onclick = takeback;
     w.appendChild(b);
   }
   if (dropNow != null && dropNow >= MISTAKE_THRESHOLD_CP) {
     blunder = { dropCp: dropNow };
     const w = addMsg('Coach check', `That may have cost about ${(blunder.dropCp / 100).toFixed(1)} pawns. `, 'warn');
     const b = document.createElement('button'); b.textContent = 'Take back';
-    b.onclick = async () => {
-      // pre-reply takeback: only the user's move is on the board so far
-      if (chess.turn() !== 'b' || pendingReply == null) return takeback();
-      resolvedSeqs.add(pendingReply.forSeq); // ignore a late mentor reply to this move
-      cancelPending();
-      chess.undo();
-      board.clearTrace();
-      refresh();
-      addMsg('System', 'Took back your last move.', 'system');
-      await post('takeback', { fen: chess.fen() });
-      computeUserCandidates();
-    };
+    b.onclick = takeback;
     w.appendChild(b);
   }
   // adaptive scaffolding: fade coaching on a streak of solid moves
@@ -461,46 +519,42 @@ async function playUserMove(san) {
   const seq = await post('move', { player: 'user', san, fen, blunder, candidates, streak, coached, mentorship: mentorshipOn });
   if (mentorshipOn) addIntentChips(seq);
 
-  const timeout = mentorshipOn ? MENTOR_REPLY_TIMEOUT_ON_MS : MENTOR_REPLY_TIMEOUT_OFF_MS;
-  const eng = candidates[0] ? humanSan(candidates[0].san) : null;
-  if (mentorshipOn) showThinking(eng ? `While we wait — the engine expects ${eng.text} (${candidates[0].san}) back. Can you see why?` : '');
-  pendingReply = { forSeq: seq, analysis, timer: setTimeout(() => engineFallbackReply(seq), timeout) };
+  // The engine answers right away — Claude's narration follows out-of-band, never blocking play.
+  const beat = mentorshipOn ? REPLY_BEAT_MS : REPLY_BEAT_OFF_MS;
+  pendingReply = { forSeq: seq, analysis, timer: setTimeout(() => engineReply(seq), beat) };
   setMentorStatus();
 }
 
 function cancelPending() {
   if (pendingReply) { clearTimeout(pendingReply.timer); pendingReply = null; }
-  removeThinking();
+  clearNoteWait();
 }
 
-function engineFallbackReply(forSeq) {
+function engineReply(forSeq) {
   if (!pendingReply || pendingReply.forSeq !== forSeq) return;
   const a = pendingReply.analysis;
   const pick = a[Math.min(1, a.length - 1)]; // second-best: teaching strength
-  const san = pvToSan(chess.fen(), pick.pv, 1)[0];
-  applyReply(forSeq, san, null, 'engine');
+  const fen = chess.fen();
+  const san = pvToSan(fen, pick.pv, 1)[0];
+  applyReply(forSeq, san, null, 'engine', { scoreCp: pick.scoreCp, mate: pick.mate, pvSan: pvToSan(fen, pick.pv) });
 }
 
-async function applyReply(forSeq, san, reasoning, source) {
-  if (resolvedSeqs.has(forSeq) || chess.turn() !== 'b') { if (reasoning) addMsg('Claude', reasoning); return; }
+async function applyReply(forSeq, san, reasoning, source, extra = {}) {
+  if (resolvedSeqs.has(forSeq) || chess.turn() !== 'b') { if (reasoning) { clearNoteWait(); addMsg('Claude', reasoning); } return; }
   let m = null;
   try { m = san ? chess.move(san) : null; } catch { m = null; }
-  if (!m) {
-    if (source === 'mentor') { addMsg('System', `mentor reply ${san} was not legal here — asking engine`, 'system warn'); engineFallbackReply(pendingReply ? pendingReply.forSeq : forSeq); }
-    return;
-  }
+  if (!m) return;
   // the reply answers whatever turn was pending, even if forSeq was off
   if (pendingReply) { resolvedSeqs.add(pendingReply.forSeq); clearTimeout(pendingReply.timer); pendingReply = null; }
   resolvedSeqs.add(forSeq);
-  removeThinking();
   setMentorStatus();
   board.playMove(chess.fen(), m, CLAUDE_TRACE);
   setTimeout(applyThreatMarkers, 350); // after the slide animation settles
   const h = humanSan(san);
-  const fallbackWho = mentorshipOn ? 'Claude · played quickly, note on its way' : 'Engine';
-  addMsg(source === 'mentor' ? 'Claude' : fallbackWho, `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`);
-  await post('move', { player: 'claude', source, san, fen: chess.fen() });
+  addMsg(mentorshipOn ? 'Claude' : 'Engine', `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`);
+  const moveSeq = await post('move', { player: 'claude', source, san, fen: chess.fen(), ...extra });
   if (checkGameOver()) return;
+  if (!reasoning) startNoteWait(moveSeq); // mentor narrates this move shortly
   computeUserCandidates();
 }
 
@@ -514,7 +568,7 @@ async function pollMentor() {
       if (m.gameId && gameId && m.gameId !== gameId) continue;
       if (m.arrows && Array.isArray(m.arrows)) board.setMentorArrows(m.arrows);
       if (m.type === 'reply') applyReply(m.forSeq, m.move, m.reasoning, 'mentor');
-      else if (m.type === 'coach') addMsg('Claude', m.text);
+      else if (m.type === 'coach' || m.type === 'narrate') { clearNoteWait(); addMsg('Claude', m.text); }
       else if (m.type === 'quiz') {
         if (!mentorshipOn) continue;
         quiz = { answerSquares: m.answerSquares || [], explain: m.explain || '', hint: m.hint, tries: 0 };
@@ -559,12 +613,20 @@ function checkGameOver() {
 }
 
 async function takeback() {
-  if (pendingReply) return;
-  if (chess.history().length < 2 || chess.turn() !== 'w') return;
-  chess.undo(); chess.undo();
+  exitGhost();
+  // if Claude's reply is mid-beat, abandon it — we're rewinding past that move anyway
+  if (pendingReply) resolvedSeqs.add(pendingReply.forSeq);
+  cancelPending();
+  // claude already answered → undo both moves; user's move still alone on the board → undo one
+  const undos = chess.turn() === 'b' ? 1 : 2;
+  if (chess.history().length < undos) {
+    addMsg('System', 'Nothing to take back yet — make a move first.', 'system');
+    return;
+  }
+  for (let i = 0; i < undos; i++) chess.undo();
   board.clearTrace();
-  exitGhost(); refresh();
-  addMsg('System', 'Took back your last move.', 'system');
+  refresh();
+  addMsg('System', undos === 2 ? 'Took back the last exchange — your move again.' : 'Took back your last move.', 'system');
   await post('takeback', { fen: chess.fen() });
   computeUserCandidates();
 }
@@ -607,7 +669,7 @@ $('ask').onsubmit = async e => {
 // ---------- first-time onboarding tour ----------
 const TOUR = [
   { el: '#board-frame', title: 'This is your board', text: 'Click one of your pieces, then click where it should go. Yellow trails show your moves, purple trails show mine. A red ring means one of your pieces is in danger and nothing defends it.' },
-  { el: '#candidates', title: 'Three ideas, every turn', text: 'I suggest three moves with the thinking behind each. "What happens if…?" plays the future out on the board so you can see consequences before committing. You can always ignore me and play your own move — that is the point.' },
+  { el: '#candidates', title: 'Three ideas, every turn', text: 'Each card is one idea: the goal it serves, and what happens next if you play it. Tap a card to expand it, or "Watch it play out" to see the future on the board. You can always ignore me and play your own move — that is the point.' },
   { el: '#stream-wrap', title: 'Your mentor lives here', text: 'I comment on every move. After yours, tap what your idea was — I coach your thinking, not just the move. Sometimes I will quiz you: answer by clicking the board.' },
   { el: '#ask', title: 'Stuck? Just ask', text: 'Type any question, any time — "why did you do that?", "what should I watch for?" — and I will answer about the exact position in front of you.' },
 ];

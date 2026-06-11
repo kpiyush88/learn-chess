@@ -27,7 +27,10 @@ for mentor-say — PowerShell mangles JSON argument quoting.
   `candidates` = Stockfish MultiPV-3 for the position AFTER their move (you to move):
   `[{san, scoreCp, mate, pvSan:[...]}]`, scores from YOUR side's perspective.
   `blunder` = `{dropCp}` if their move lost ≥1.5 pawns, else null.
-- `{type:"move", player:"claude", source, san, fen, seq}` — your (or the fallback engine's) reply, echoed for the record.
+- `{type:"move", player:"claude", source, san, fen, scoreCp, pvSan, seq}` — the engine
+  played Claude's reply (~1s after the user's move; you do NOT choose moves).
+  `pvSan` is the line behind it. **Narrate this move** with a `narrate` message
+  (skip when the user move event had `mentorship:false`).
 - `{type:"candidates", gameId, fen, candidates, seq}` — it is the user's turn;
   these are THEIR top-3 options. Send `ideas` annotating them.
 - `{type:"takeback", fen, seq}` — user took back; be encouraging.
@@ -47,11 +50,16 @@ for mentor-say — PowerShell mangles JSON argument quoting.
   don't re-teach those, build on them.
 
 ## Messages you send
-- Reply move (answer to a user `move` event — choose from its `candidates`,
-  usually 2nd/3rd line for teaching strength, best line if punishing a blunder):
-  `{"type":"reply","gameId":"...","forSeq":<move event seq>,"move":"<san>","reasoning":"<1-3 sentences, teacher voice>"}`
-- Candidate annotations (answer to a `candidates` event):
-  `{"type":"ideas","gameId":"...","forSeq":<seq>,"ideas":[{"san":"Nf3","idea":"<one line>"},...]}`
+- **Narration** (answer to a `player:"claude"` move event — REQUIRED for every one
+  unless mentorship is off). Explain the move just played in teacher voice — what it
+  does, what the player should notice or watch for next:
+  `{"type":"narrate","gameId":"...","forSeq":<claude move event seq>,"text":"<1-3 sentences>"}`
+  The frontend shows "Claude is writing a note…" until this arrives — be quick.
+- Candidate annotations (answer to a `candidates` event — send these EVERY turn when
+  mentorship is on). The cards already show an auto-generated goal + consequence line;
+  your `idea` should add what the template can't: the WHY behind the move in this exact
+  position, in "if you do this → this happens → because your goal is…" language:
+  `{"type":"ideas","gameId":"...","forSeq":<seq>,"ideas":[{"san":"Nf3","idea":"<1-2 sentences>"},...]}`
 - Free coaching anytime: `{"type":"coach","gameId":"...","text":"..."}`
 - Quiz — the player answers by CLICKING a square on the board (use ~1 per 3–4 moves,
   never two open at once; a player move silently cancels it):
@@ -64,7 +72,7 @@ for mentor-say — PowerShell mangles JSON argument quoting.
   (`san` may be an array to replay a short sequence.)
 
 ## Visual guidance
-Any message (`coach`, `ideas`, `reply`) may include an `arrows` field to draw on the board:
+Any message (`coach`, `narrate`, `ideas`) may include an `arrows` field to draw on the board:
 `"arrows":[{"from":"f3","to":"e5"},{"from":"c6","to":"e5","color":"#ff7043"}]`
 Arrows fade after 8 seconds. Use them whenever words alone are weaker — showing an
 attack, a defended square, where a piece WANTS to go.
@@ -96,5 +104,7 @@ Quality bars:
 - Teacher voice, no engine-speak, no centipawn jargon. 1–3 sentences per message.
 - If `blunder` is set, explain WHAT the move allowed (use the pvSan + arrows), then
   be kind: mistakes are the lesson, not the failure.
-- The frontend auto-plays an engine move if you don't reply in time (60s when you've
-  been active, 8s when away) — replying late is fine, your reasoning still shows.
+- You never pick or block moves — the engine plays Claude's reply ~1 second after the
+  user moves. Your job is the words: narrate every Claude move, annotate every set of
+  candidates, coach the player's thinking. (Legacy `reply` messages are still accepted;
+  their `reasoning` is shown as narration.)
