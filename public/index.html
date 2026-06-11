@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>learn-chess — your Claude chess mentor</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>♞ learn-chess</h1>
+  <div class="controls">
+    <button id="btn-new">New game</button>
+    <button id="btn-takeback">Take back</button>
+    <button id="btn-flip">Flip</button>
+    <span id="mentor-status" title="Mentor status"><span class="dot"></span> mentor</span>
+  </div>
+</header>
+<main>
+  <section id="board-wrap">
+    <div id="preview-banner" hidden>
+      PREVIEW <span id="preview-label"></span>
+      <button id="preview-prev">◀</button>
+      <button id="preview-next">▶</button>
+      <button id="preview-close">✕ back to game</button>
+    </div>
+    <div id="board-frame">
+      <div id="board"></div>
+      <svg id="arrows" viewBox="0 0 800 800"></svg>
+    </div>
+    <div id="eval-line"></div>
+  </section>
+  <aside id="sidebar">
+    <section id="candidates">
+      <h2>Your options</h2>
+      <div id="candidate-cards"></div>
+    </section>
+    <section id="stream-wrap">
+      <h2>Mentor</h2>
+      <div id="stream"></div>
+    </section>
+  </aside>
+</main>
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>
