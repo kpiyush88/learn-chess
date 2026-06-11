@@ -34,9 +34,13 @@ main { display: flex; gap: var(--space-lg); padding: var(--space-md) 18px; max-w
 /* left column: the game's story — your moves, Claude's moves, the notes on them */
 #log-wrap { flex: .85; min-width: 230px; max-width: 330px; display: flex; flex-direction: column; min-height: 0; }
 #log { overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: var(--space-sm); padding-right: 2px; }
-#board-wrap { flex: 1.3; min-width: 0; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
-/* the board never leaves the viewport: its size leaves room for the options row below */
-#board-frame { position: relative; aspect-ratio: 1; width: min(100%, calc(100dvh - 320px), 640px); flex: none; container-type: size; margin: 0 auto; }
+#board-wrap { flex: 1.3; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+/* the board never leaves the viewport: its size is capped by the visible height */
+#board-frame { position: relative; aspect-ratio: 1; width: min(100%, calc(100dvh - 130px), 640px); flex: none; container-type: size; margin: 0 auto; }
+
+/* the two sides of the table: matching frames, same starting line */
+.panel-frame { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: oklch(0.24 0.013 70); display: flex; flex-direction: column; min-height: 0; }
+.panel-frame > h2 { flex: none; }
 #board { display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); width: 100%; height: 100%; border-radius: 8px; overflow: hidden; }
 #arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .sq { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; overflow: hidden; }
@@ -71,9 +75,8 @@ main { display: flex; gap: var(--space-lg); padding: var(--space-md) 18px; max-w
 
 #eval-line { margin-top: var(--space-sm); font-size: 13px; color: var(--ink-soft); min-height: 18px; }
 #sidebar { flex: 1; display: flex; flex-direction: column; gap: var(--space-md); max-width: 420px; min-height: 0; padding-right: 2px; }
-#candidates { margin-top: var(--space-md); }
-#candidate-cards { display: flex; align-items: flex-start; gap: var(--space-sm); }
-#candidate-cards .cand-card { flex: 1; min-width: 0; }
+#candidates { flex: none; overflow-y: auto; }
+#candidate-cards { display: flex; flex-direction: column; gap: var(--space-sm); }
 
 /* candidate cards: arrow-colored chip, expandable */
 .cand-card { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }

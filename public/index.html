@@ -24,7 +24,7 @@
   </div>
 </header>
 <main>
-  <aside id="log-wrap">
+  <aside id="log-wrap" class="panel-frame">
     <h2>♞ Claude — Black · moves &amp; narration</h2>
     <div id="log"></div>
   </aside>
@@ -34,6 +34,16 @@
       <svg id="arrows" viewBox="0 0 800 800"></svg>
     </div>
     <div id="eval-line"></div>
+  </section>
+  <aside id="sidebar">
+    <section id="stream-wrap" class="panel-frame">
+      <h2>♘ You — White · moves &amp; coaching</h2>
+      <div id="stream"></div>
+      <form id="ask" autocomplete="off">
+        <input id="ask-input" placeholder="Ask me anything — why that move? what now?" maxlength="300">
+        <button type="submit">Ask</button>
+      </form>
+    </section>
     <section id="candidates">
       <h2 id="candidates-title" class="collapser">Your options <span class="caret">▾</span></h2>
       <div id="candidates-body">
@@ -49,16 +59,6 @@
       </div>
       <div id="candidate-cards"></div>
       </div>
-    </section>
-  </section>
-  <aside id="sidebar">
-    <section id="stream-wrap">
-      <h2>♘ You — White · moves &amp; coaching</h2>
-      <div id="stream"></div>
-      <form id="ask" autocomplete="off">
-        <input id="ask-input" placeholder="Ask me anything — why that move? what now?" maxlength="300">
-        <button type="submit">Ask</button>
-      </form>
     </section>
     <details id="tray">
       <summary>📚 Learned today (<span id="tray-count">0</span>)</summary>
