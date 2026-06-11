@@ -3,7 +3,7 @@
 // Run: npm run mentor   (keep it running next to `npm start`)
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 const GAME_DIR = process.env.GAME_DIR || path.resolve('game');
 const EVENTS = path.join(GAME_DIR, 'events.jsonl');
@@ -63,11 +63,19 @@ Return: [{"type":"coach","gameId":"${ev.gameId}","text":"..."}]`;
 
 function askHaiku(prompt) {
   return new Promise(resolve => {
-    execFile('claude', ['-p', prompt, '--model', MODEL], { shell: true, timeout: 45000, windowsHide: true, maxBuffer: 1024 * 1024 },
-      (err, stdout) => {
-        if (err) { console.error('claude -p failed:', err.message.slice(0, 200)); return resolve(null); }
-        resolve(stdout);
-      });
+    // prompt goes via stdin — Windows shell quoting mangles multiline args
+    const child = spawn('claude', ['-p', '--model', MODEL], { shell: true, windowsHide: true });
+    let out = '', err = '';
+    const timer = setTimeout(() => { child.kill(); console.error('claude -p timed out'); resolve(null); }, 60000);
+    child.stdout.on('data', d => out += d);
+    child.stderr.on('data', d => err += d);
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code !== 0 && !out.trim()) { console.error('claude -p exit', code, err.slice(0, 200)); return resolve(null); }
+      resolve(out);
+    });
+    child.stdin.write(prompt);
+    child.stdin.end();
   });
 }
 
