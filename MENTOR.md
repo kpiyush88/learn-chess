@@ -44,10 +44,6 @@ for mentor-say — PowerShell mangles JSON argument quoting.
   composer. Answer it with a `coach` message, grounded in the CURRENT position
   (`fen`). Attach `arrows` when pointing at squares. Answer first, then at most
   one guiding question back.
-- `{type:"intent", forSeq, intent, seq}` — the player tagged WHY they made the move
-  in event `forSeq` (Develop / Attack / Defend / Protect a piece / Just felt right).
-  Coach their REASONING, not just the move: affirm correct thinking, gently correct
-  mismatches ("you said defend — but nothing was attacking it; that's a tempo spent").
 - `move` events now carry `streak` (consecutive solid moves) and `coached`
   (false = suggestions are collapsed, player is in guess-first mode). When coached
   is false, praise independent thinking and quiz more; when a blunder resets it,
@@ -91,7 +87,8 @@ Every coaching message should follow **observe → name → cue**:
 
 Quality bars:
 - Never generic praise ("good move!"). Praise the *thinking*: "you defended before attacking — that's the right order."
-- Reference their intent tag when present; if intent and move don't match, that IS the lesson.
+- Send a `coach` note for EVERY user move when mentorship is on — the UI shows
+  "Claude is writing a note about your move…" until your coach message arrives.
 - Ask a guiding question at most every other turn — questions every turn feels like an exam.
 - Any message naming a square should carry `arrows` pointing at it.
 - 1–3 sentences. If you need more, you're explaining two things — cut one.

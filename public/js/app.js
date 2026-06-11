@@ -23,10 +23,9 @@ let lastMentorTs = 0;
 let userCandidates = [];      // [{san, uci, scoreCp, mate, pvSan}]
 let prevBestCp = null;        // best eval (user perspective) before user's move
 let pendingReply = null;      // {forSeq, timer, analysis} — brief beat before the engine reply
-let notePending = null;       // {forSeq, timer} — move played, mentor narration on its way
+const noteWaits = { claude: null, user: null }; // {el, timer} — a move awaits its narration
 let ghost = null;             // {fens:[], moves:[], idx, customCaption?}
 let ghostTimer = null;
-let thinkingMsg = null;       // the pulsing "Claude is thinking" stream element
 let resolvedSeqs = new Set(); // event seqs whose reply move was already applied
 let streak = 0;               // consecutive solid moves (within 50cp of best)
 let coached = true;           // false = suggestions collapsed (guess-first mode)
@@ -84,21 +83,24 @@ function addMsg(who, text, cls = '', where = 'stream') {
   return d;
 }
 
-function removeThinking() { if (thinkingMsg) { thinkingMsg.remove(); thinkingMsg = null; } }
-
-/** Move is on the board; mentor narration arrives out-of-band. Show a quiet indicator. */
-function startNoteWait(forSeq) {
-  clearNoteWait();
+/** A move is on the board; its narration arrives out-of-band. Show a pulsing indicator
+ *  in the right panel for YOUR moves ('user') and in the left for Claude's ('claude'). */
+function startNoteWait(kind) {
+  clearNoteWait(kind);
   if (!mentorshipOn) return;
-  thinkingMsg = addMsg('Claude', '', 'thinking', 'log');
-  thinkingMsg.insertAdjacentHTML('beforeend',
-    `is writing a note about this exchange<span class="dots"><span>.</span><span>.</span><span>.</span></span>`);
-  notePending = { forSeq, timer: setTimeout(clearNoteWait, NOTE_WINDOW_MS) };
+  const where = kind === 'claude' ? 'log' : 'stream';
+  const el = addMsg('Claude', '', 'thinking', where);
+  el.insertAdjacentHTML('beforeend',
+    (kind === 'claude' ? 'is explaining this move' : 'is writing a note about your move') +
+    `<span class="dots"><span>.</span><span>.</span><span>.</span></span>`);
+  noteWaits[kind] = { el, timer: setTimeout(() => clearNoteWait(kind), NOTE_WINDOW_MS) };
   setMentorStatus();
 }
-function clearNoteWait() {
-  if (notePending) { clearTimeout(notePending.timer); notePending = null; }
-  removeThinking();
+function clearNoteWait(kind) {
+  for (const k of kind ? [kind] : ['claude', 'user']) {
+    const w = noteWaits[k];
+    if (w) { clearTimeout(w.timer); w.el.remove(); noteWaits[k] = null; }
+  }
   setMentorStatus();
 }
 
@@ -114,27 +116,6 @@ function renderTray() {
   $('tray-count').textContent = all.length;
   $('tray').style.display = all.length ? '' : 'none';
   $('tray-list').innerHTML = all.map(c => `<li><b>${c.name}</b> — ${c.text}</li>`).join('');
-}
-
-// ---------- intent chips (self-explanation) ----------
-const INTENTS = ['Develop', 'Attack', 'Defend', 'Protect a piece', 'Just felt right'];
-function addIntentChips(forSeq) {
-  const d = document.createElement('div');
-  d.className = 'msg chips';
-  d.innerHTML = `<span class="who">What was your idea?</span>`;
-  INTENTS.forEach(intent => {
-    const b = document.createElement('button');
-    b.textContent = intent;
-    b.onclick = async () => {
-      d.remove();
-      addMsg('You', `My idea: ${intent.toLowerCase()}`, 'you');
-      await post('intent', { forSeq, intent });
-    };
-    d.appendChild(b);
-  });
-  $('stream').appendChild(d);
-  $('stream').scrollTop = $('stream').scrollHeight;
-  return d;
 }
 
 // ---------- quiz (answer by clicking the board) ----------
@@ -195,7 +176,7 @@ function setMentorStatus() {
   $('mentor-status').classList.toggle('online', online);
   $('mentor-status-text').textContent = pendingReply
     ? 'Claude is replying…'
-    : notePending ? 'Claude played — note on its way'
+    : (noteWaits.claude || noteWaits.user) ? 'Claude is writing…'
     : online ? 'Claude is at the board' : 'Claude is away — engine fills in';
 }
 
@@ -499,11 +480,7 @@ async function playUserMove(san) {
   $('candidate-cards').innerHTML = '';
   const h = humanSan(san);
   const moveNo = Math.ceil(chess.history().length / 2);
-  const div = document.createElement('div');
-  div.className = 'move-divider';
-  div.textContent = `— move ${moveNo} —`;
-  $('log').appendChild(div);
-  addMsg('You', `${h.glyph} ${h.text} (${san})`, 'you', 'log');
+  addMsg(`You · move ${moveNo}`, `${h.glyph} ${h.text} (${san})`, 'you', 'stream');
   if (checkGameOver()) {
     await post('move', { player: 'user', san, fen: chess.fen(), gameOver: true, candidates: [] });
     return;
@@ -540,7 +517,7 @@ async function playUserMove(san) {
 
   const candidates = analysis.map(c => ({ san: pvToSan(fen, c.pv, 1)[0], scoreCp: c.scoreCp, mate: c.mate, pvSan: pvToSan(fen, c.pv) }));
   const seq = await post('move', { player: 'user', san, fen, blunder, candidates, streak, coached, mentorship: mentorshipOn });
-  if (mentorshipOn) addIntentChips(seq);
+  if (mentorshipOn) startNoteWait('user'); // coaching on your move arrives shortly
 
   // The engine answers right away — Claude's narration follows out-of-band, never blocking play.
   const beat = mentorshipOn ? REPLY_BEAT_MS : REPLY_BEAT_OFF_MS;
@@ -563,7 +540,7 @@ function engineReply(forSeq) {
 }
 
 async function applyReply(forSeq, san, reasoning, source, extra = {}) {
-  if (resolvedSeqs.has(forSeq) || chess.turn() !== 'b') { if (reasoning) { clearNoteWait(); addMsg('Claude', reasoning, '', 'log'); } return; }
+  if (resolvedSeqs.has(forSeq) || chess.turn() !== 'b') { if (reasoning) { clearNoteWait('claude'); addMsg('Claude', reasoning, '', 'log'); } return; }
   let m = null;
   try { m = san ? chess.move(san) : null; } catch { m = null; }
   if (!m) return;
@@ -574,10 +551,11 @@ async function applyReply(forSeq, san, reasoning, source, extra = {}) {
   board.playMove(chess.fen(), m, CLAUDE_TRACE);
   setTimeout(applyThreatMarkers, 350); // after the slide animation settles
   const h = humanSan(san);
-  addMsg(mentorshipOn ? 'Claude' : 'Engine', `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`, '', 'log');
-  const moveSeq = await post('move', { player: 'claude', source, san, fen: chess.fen(), ...extra });
+  const moveNo = Math.ceil(chess.history().length / 2);
+  addMsg(`${mentorshipOn ? 'Claude' : 'Engine'} · move ${moveNo}`, `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`, '', 'log');
+  await post('move', { player: 'claude', source, san, fen: chess.fen(), ...extra });
   if (checkGameOver()) return;
-  if (!reasoning) startNoteWait(moveSeq); // mentor narrates this move shortly
+  if (!reasoning) startNoteWait('claude'); // mentor narrates this move shortly
   computeUserCandidates();
 }
 
@@ -591,7 +569,10 @@ async function pollMentor() {
       if (m.gameId && gameId && m.gameId !== gameId) continue;
       if (m.arrows && Array.isArray(m.arrows)) board.setMentorArrows(m.arrows);
       if (m.type === 'reply') applyReply(m.forSeq, m.move, m.reasoning, 'mentor');
-      else if (m.type === 'coach' || m.type === 'narrate') { clearNoteWait(); addMsg('Claude', m.text, '', m.type === 'narrate' ? 'log' : 'stream'); }
+      else if (m.type === 'coach' || m.type === 'narrate') {
+        clearNoteWait(m.type === 'narrate' ? 'claude' : 'user');
+        addMsg('Claude', m.text, '', m.type === 'narrate' ? 'log' : 'stream');
+      }
       else if (m.type === 'quiz') {
         if (!mentorshipOn) continue;
         quiz = { answerSquares: m.answerSquares || [], explain: m.explain || '', hint: m.hint, tries: 0 };
@@ -631,7 +612,7 @@ async function pollMentor() {
 function checkGameOver() {
   if (!chess.isGameOver()) return false;
   const why = chess.isCheckmate() ? (chess.turn() === 'w' ? 'Checkmate — Claude wins.' : 'Checkmate — you win!') : 'Draw.';
-  addMsg('System', why + ' Press New game to play again.', 'system', 'log');
+  addMsg('System', why + ' Press New game to play again.', 'system');
   return true;
 }
 
@@ -649,7 +630,7 @@ async function takeback() {
   for (let i = 0; i < undos; i++) chess.undo();
   board.clearTrace();
   refresh();
-  addMsg('System', undos === 2 ? 'Took back the last exchange — your move again.' : 'Took back your last move.', 'system', 'log');
+  addMsg('System', undos === 2 ? 'Took back the last exchange — your move again.' : 'Took back your last move.', 'system');
   await post('takeback', { fen: chess.fen() });
   computeUserCandidates();
 }
@@ -662,7 +643,7 @@ $('btn-new').onclick = async () => {
   streak = 0; coached = true; revealedThisTurn = false; quiz = null;
   board.clearArrows(); board.clearTrace();
   exitGhost(); $('stream').innerHTML = ''; $('log').innerHTML = ''; refresh();
-  addMsg('System', `New game ${gameId}. You are White — click a piece to move, or use the suggested options. Your moves and mine tell their story here.`, 'system', 'log');
+  addMsg('System', `New game ${gameId}. You are White — click a piece to move, or use the suggested options. Your moves show here; Claude's moves and its explanations live on the left.`, 'system');
   await post('newgame', { fen: chess.fen(), knownConcepts: getConcepts().map(c => c.name) });
   computeUserCandidates();
 };
@@ -706,7 +687,8 @@ $('ask').onsubmit = async e => {
 const TOUR = [
   { el: '#board-frame', title: 'This is your board', text: 'Click one of your pieces, then click where it should go. Yellow trails show your moves, purple trails show mine. A red ring means one of your pieces is in danger and nothing defends it.' },
   { el: '#candidates', title: 'Three ideas, every turn', text: 'Each card is one idea: the goal it serves, and what happens next if you play it. Tap a card to expand it, or "Watch it play out" to see the future on the board. You can always ignore me and play your own move — that is the point.' },
-  { el: '#stream-wrap', title: 'Your mentor lives here', text: 'I comment on every move. After yours, tap what your idea was — I coach your thinking, not just the move. Sometimes I will quiz you: answer by clicking the board.' },
+  { el: '#log-wrap', title: 'My side of the table', text: 'Every move I play lands here with the thinking behind it — read these to learn how your opponent sees the board.' },
+  { el: '#stream-wrap', title: 'Your side of the table', text: 'Your moves land here, each with a coaching note. Sometimes I will quiz you: answer by clicking the board.' },
   { el: '#ask', title: 'Stuck? Just ask', text: 'Type any question, any time — "why did you do that?", "what should I watch for?" — and I will answer about the exact position in front of you.' },
 ];
 

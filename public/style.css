@@ -121,7 +121,6 @@ h2.collapser .caret { display: inline-block; transition: transform .25s ease; fo
 .msg.warn .who { color: oklch(0.78 0.1 25); }
 .msg.warn-soft { background: oklch(0.3 0.04 80); }
 .msg.warn-soft .who { color: var(--amber); }
-.move-divider { text-align: center; font-size: 11px; color: var(--ink-faint); letter-spacing: 1px; text-transform: uppercase; margin: 2px 0; }
 .msg.thinking { background: var(--violet-deep); color: oklch(0.85 0.04 300); }
 .msg.thinking .dots span { animation: blink 1.4s infinite; }
 .msg.thinking .dots span:nth-child(2) { animation-delay: .2s; }
@@ -132,8 +131,6 @@ h2.collapser .caret { display: inline-block; transition: transform .25s ease; fo
 /* adaptive mentor components */
 #guess-first { background: var(--panel); border: 1px dashed var(--line); border-radius: 9px; padding: 12px; text-align: left; }
 #guess-first p { font-size: 13.5px; color: var(--ink-soft); margin-bottom: 8px; }
-.msg.chips button { margin: 4px 6px 0 0; padding: 3px 11px; border-radius: 999px; font-size: 12.5px; }
-.msg.chips .who { color: var(--ink-faint); }
 .msg.quiz { background: var(--violet-deep); }
 .msg.concept { background: oklch(0.3 0.04 300); }
 .msg.concept b { color: var(--violet); }
