@@ -5,8 +5,8 @@ import { Board } from '/js/board.js';
 const COLORS = ['#2e7d32', '#1565c0', '#8e24aa'];
 const USER_TRACE = 'rgba(205, 210, 60, .9)';
 const CLAUDE_TRACE = 'rgba(179, 136, 255, .9)';
-const MENTOR_REPLY_TIMEOUT_ONLINE_MS = 60000; // mentor seen recently: give it time to think
-const MENTOR_REPLY_TIMEOUT_AWAY_MS = 8000;    // mentor away: don't make the player wait
+const MENTOR_REPLY_TIMEOUT_ON_MS = 90000;  // mentorship on: every reply must carry narration
+const MENTOR_REPLY_TIMEOUT_OFF_MS = 2500;  // mentorship off: just play fast
 const MENTOR_ONLINE_WINDOW_MS = 3 * 60 * 1000;
 const MISTAKE_THRESHOLD_CP = 150;
 const GHOST_STEP_MS = 1000;
@@ -30,6 +30,7 @@ let streak = 0;               // consecutive solid moves (within 50cp of best)
 let coached = true;           // false = suggestions collapsed (guess-first mode)
 let revealedThisTurn = false; // player clicked "show suggestions" this turn
 let quiz = null;              // {answerSquares, explain, hint, tries}
+let mentorshipOn = localStorage.getItem('lc_mentorship') !== 'off';
 const GOOD_MOVE_CP = 50;
 const SOFT_MISTAKE_CP = 70;
 const STREAK_TO_FADE = 3;
@@ -457,13 +458,12 @@ async function playUserMove(san) {
   } else { streak = 0; }
 
   const candidates = analysis.map(c => ({ san: pvToSan(fen, c.pv, 1)[0], scoreCp: c.scoreCp, mate: c.mate, pvSan: pvToSan(fen, c.pv) }));
-  const seq = await post('move', { player: 'user', san, fen, blunder, candidates, streak, coached });
-  addIntentChips(seq);
+  const seq = await post('move', { player: 'user', san, fen, blunder, candidates, streak, coached, mentorship: mentorshipOn });
+  if (mentorshipOn) addIntentChips(seq);
 
-  const mentorOnline = Date.now() - lastMentorTs < MENTOR_ONLINE_WINDOW_MS;
-  const timeout = mentorOnline ? MENTOR_REPLY_TIMEOUT_ONLINE_MS : MENTOR_REPLY_TIMEOUT_AWAY_MS;
+  const timeout = mentorshipOn ? MENTOR_REPLY_TIMEOUT_ON_MS : MENTOR_REPLY_TIMEOUT_OFF_MS;
   const eng = candidates[0] ? humanSan(candidates[0].san) : null;
-  showThinking(eng ? `While we wait — the engine expects ${eng.text} (${candidates[0].san}) back. Can you see why?` : '');
+  if (mentorshipOn) showThinking(eng ? `While we wait — the engine expects ${eng.text} (${candidates[0].san}) back. Can you see why?` : '');
   pendingReply = { forSeq: seq, analysis, timer: setTimeout(() => engineFallbackReply(seq), timeout) };
   setMentorStatus();
 }
@@ -497,7 +497,8 @@ async function applyReply(forSeq, san, reasoning, source) {
   board.playMove(chess.fen(), m, CLAUDE_TRACE);
   setTimeout(applyThreatMarkers, 350); // after the slide animation settles
   const h = humanSan(san);
-  addMsg(source === 'mentor' ? 'Claude' : 'Claude · played quickly, note on its way', `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`);
+  const fallbackWho = mentorshipOn ? 'Claude · played quickly, note on its way' : 'Engine';
+  addMsg(source === 'mentor' ? 'Claude' : fallbackWho, `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`);
   await post('move', { player: 'claude', source, san, fen: chess.fen() });
   if (checkGameOver()) return;
   computeUserCandidates();
@@ -515,6 +516,7 @@ async function pollMentor() {
       if (m.type === 'reply') applyReply(m.forSeq, m.move, m.reasoning, 'mentor');
       else if (m.type === 'coach') addMsg('Claude', m.text);
       else if (m.type === 'quiz') {
+        if (!mentorshipOn) continue;
         quiz = { answerSquares: m.answerSquares || [], explain: m.explain || '', hint: m.hint, tries: 0 };
         addMsg('Claude', `🧩 ${m.question}`, 'quiz');
         $('eval-line').textContent = '🧩 Answer by clicking a square on the board.';
@@ -581,6 +583,15 @@ $('btn-new').onclick = async () => {
 };
 $('btn-takeback').onclick = takeback;
 $('btn-flip').onclick = () => { board.flipped = !board.flipped; refresh(); if (!ghost) renderCandidates(); };
+$('btn-mentorship').onclick = () => {
+  mentorshipOn = !mentorshipOn;
+  localStorage.setItem('lc_mentorship', mentorshipOn ? 'on' : 'off');
+  $('btn-mentorship').textContent = `🎓 Mentorship: ${mentorshipOn ? 'On' : 'Off'}`;
+  addMsg('System', mentorshipOn
+    ? 'Mentorship is back on — every move gets coaching again.'
+    : 'Mentorship off — fast engine replies, no coaching. Flip it back anytime.', 'system');
+};
+$('btn-mentorship').textContent = `🎓 Mentorship: ${mentorshipOn ? 'On' : 'Off'}`;
 
 // ---------- ask-Claude composer ----------
 $('ask').onsubmit = async e => {

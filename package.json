@@ -7,7 +7,8 @@
   },
   "scripts": {
     "test": "node --test",
-    "start": "node server.js"
+    "start": "node server.js",
+    "mentor": "node scripts/mentor-daemon.mjs"
   },
   "keywords": [],
   "author": "",
