@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>learn-chess — your Claude chess mentor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Karla:ital,wght@0,400;0,500;0,700;1,400&display=swap">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -18,16 +21,19 @@
 </header>
 <main>
   <section id="board-wrap">
-    <div id="preview-banner" hidden>
-      <span class="badge">WATCHING A POSSIBLE LINE</span> <span id="preview-label"></span>
-      <button id="preview-prev" title="step back">◀</button>
-      <button id="preview-next" title="step forward">▶</button>
-      <button id="preview-replay" title="replay">↺</button>
-      <button id="preview-close">✕ back to game</button>
-    </div>
     <div id="board-frame">
       <div id="board"></div>
       <svg id="arrows" viewBox="0 0 800 800"></svg>
+    </div>
+    <div id="story" hidden>
+      <div id="story-dots" aria-hidden="true"></div>
+      <p id="story-caption"></p>
+      <div id="story-controls">
+        <button id="story-prev" title="previous step">◀</button>
+        <button id="story-next" title="next step">▶</button>
+        <button id="story-replay">↺ Replay</button>
+        <button id="story-done" class="primary">✓ Got it</button>
+      </div>
     </div>
     <div id="eval-line"></div>
   </section>
@@ -45,6 +51,10 @@
     <section id="stream-wrap">
       <h2>Mentor</h2>
       <div id="stream"></div>
+      <form id="ask" autocomplete="off">
+        <input id="ask-input" placeholder="Ask me anything — why that move? what now?" maxlength="300">
+        <button type="submit">Ask</button>
+      </form>
     </section>
   </aside>
 </main>

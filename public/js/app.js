@@ -83,7 +83,7 @@ function removeThinking() { if (thinkingMsg) { thinkingMsg.remove(); thinkingMsg
 
 function refresh() {
   board.render(ghost ? ghost.fens[ghost.idx] : chess.fen());
-  $('preview-banner').hidden = !ghost;
+  $('story').hidden = !ghost;
 }
 
 // ---------- candidates for the user ----------
@@ -110,10 +110,10 @@ function renderCandidates() {
     const d = document.createElement('div');
     d.className = 'cand-card';
     d.style.setProperty('--c', COLORS[i]);
-    d.innerHTML = `<div class="head"><span>${h.glyph} ${h.text} <code>${c.san}</code></span><span class="score">${scoreText(c)}</span></div>
+    d.innerHTML = `<div class="head"><span class="chip"></span><span>${h.glyph} ${h.text} <code>${c.san}</code></span><span class="score">${scoreText(c)}</span></div>
       <div class="idea">${c.idea || 'Line: ' + c.pvSan.slice(0, 4).join(' · ')}</div>
       <div class="card-actions">
-        <button data-act="preview">▶ Watch this line</button><button data-act="play">Play this</button>
+        <button data-act="preview">What happens if…?</button><button data-act="play">Play this</button>
       </div>`;
     d.querySelector('[data-act=preview]').onclick = e => { e.stopPropagation(); startGhost(c, i); };
     d.querySelector('[data-act=play]').onclick = e => { e.stopPropagation(); exitGhost(); playUserMove(c.san); };
@@ -121,7 +121,31 @@ function renderCandidates() {
   });
 }
 
-// ---------- ghost preview (auto-plays the line, then allows stepping) ----------
+// ---------- story preview: a narrated "what happens if…" walkthrough ----------
+function storyCaption() {
+  if (!ghost) return;
+  const cap = $('story-caption');
+  let html;
+  if (ghost.idx === 0) {
+    const h = humanSan(ghost.moves[0].san);
+    html = `What happens if you play ${h.glyph} ${h.text}? Watch —
+      <span class="note">the board plays it out; nothing here touches your real game.</span>`;
+  } else {
+    const m = ghost.moves[ghost.idx - 1];
+    const h = humanSan(m.san);
+    const yours = m.color === 'w';
+    const step = `${ghost.idx}. ${yours ? 'You’d play' : 'I’d answer with'} ${h.glyph} ${h.text} (${m.san})${m.san.includes('x') ? ' — a capture' : ''}.`;
+    const last = ghost.idx === ghost.moves.length;
+    html = step + (last
+      ? `<span class="note">…and that’s the idea behind ${ghost.moves[0].san}. Look where the pieces ended up, then head back to your game.</span>`
+      : '');
+  }
+  cap.classList.remove('swap'); void cap.offsetWidth; // restart the entrance animation
+  cap.innerHTML = html;
+  cap.classList.add('swap');
+  $('story-dots').innerHTML = ghost.moves.map((_, i) => `<i class="${i < ghost.idx ? 'on' : ''}"></i>`).join('');
+}
+
 function startGhost(cand) {
   exitGhost();
   const c = new Chess(chess.fen());
@@ -132,15 +156,15 @@ function startGhost(cand) {
     if (!m) break;
     fens.push(c.fen()); moves.push(m);
   }
-  const h = humanSan(cand.san);
-  ghost = { fens, moves, idx: 0, label: `if you play ${h.text} (${cand.san})` };
+  if (!moves.length) return;
+  ghost = { fens, moves, idx: 0 };
   board.ghost = true;
   board.clearArrows();
-  $('preview-banner').hidden = false;
-  updateGhostUI();
+  $('story').hidden = false;
   board.render(fens[0]);
+  storyCaption();
   ghostTimer = setInterval(() => {
-    if (!ghost || ghost.idx >= ghost.moves.length) { clearInterval(ghostTimer); ghostTimer = null; updateGhostUI(); return; }
+    if (!ghost || ghost.idx >= ghost.moves.length) { clearInterval(ghostTimer); ghostTimer = null; return; }
     ghostStep(1);
   }, GHOST_STEP_MS);
 }
@@ -151,27 +175,20 @@ function ghostStep(d) {
   if (next === ghost.idx) return;
   if (d > 0) {
     const m = ghost.moves[next - 1];
-    const white = m.color === 'w';
     ghost.idx = next;
-    board.playMove(ghost.fens[next], m, white ? USER_TRACE : CLAUDE_TRACE);
+    board.playMove(ghost.fens[next], m, m.color === 'w' ? USER_TRACE : CLAUDE_TRACE);
   } else {
     ghost.idx = next;
     board.render(ghost.fens[next]);
     board.clearTrace();
   }
-  updateGhostUI();
+  storyCaption();
 }
 
-function updateGhostUI() {
-  if (!ghost) return;
-  const playing = !!ghostTimer && ghost.idx < ghost.moves.length;
-  const whose = ghost.idx === 0 ? 'starting position' :
-    `${ghost.idx % 2 ? 'your move' : "Claude's answer"} ${Math.ceil(ghost.idx / 2)}`;
-  $('preview-label').textContent = `${ghost.label} — ${whose} (${ghost.idx}/${ghost.moves.length})${playing ? ' ▶' : ''}`;
-}
+function pauseStory() { if (ghostTimer) { clearInterval(ghostTimer); ghostTimer = null; } }
 
 function exitGhost() {
-  if (ghostTimer) { clearInterval(ghostTimer); ghostTimer = null; }
+  pauseStory();
   if (!ghost) return;
   ghost = null; board.ghost = false;
   board.clearTrace();
@@ -184,16 +201,16 @@ function exitGhost() {
   }
   refresh(); renderCandidates();
 }
-$('preview-prev').onclick = () => { if (ghostTimer) { clearInterval(ghostTimer); ghostTimer = null; } ghostStep(-1); };
-$('preview-next').onclick = () => { if (ghostTimer) { clearInterval(ghostTimer); ghostTimer = null; } ghostStep(1); };
-$('preview-replay').onclick = () => {
+$('story-prev').onclick = () => { pauseStory(); ghostStep(-1); };
+$('story-next').onclick = () => { pauseStory(); ghostStep(1); };
+$('story-replay').onclick = () => {
   if (!ghost) return;
   const fen0 = ghost.fens[0];
   const cand = { pvSan: ghost.moves.map(m => m.san), san: ghost.moves[0].san };
   exitGhost();
   if (chess.fen() === fen0) startGhost(cand);
 };
-$('preview-close').onclick = exitGhost;
+$('story-done').onclick = exitGhost;
 
 // ---------- user move ----------
 function onSquareClick(square) {
@@ -224,7 +241,7 @@ async function playUserMove(san) {
   board.playMove(chess.fen(), m, USER_TRACE);
   $('candidate-cards').innerHTML = '';
   const h = humanSan(san);
-  addMsg('You', `${h.glyph} ${h.text} (${san})`, 'system');
+  addMsg('You', `${h.glyph} ${h.text} (${san})`, 'you');
   if (checkGameOver()) {
     await post('move', { player: 'user', san, fen: chess.fen(), gameOver: true, candidates: [] });
     return;
@@ -351,6 +368,17 @@ $('btn-new').onclick = async () => {
 };
 $('btn-takeback').onclick = takeback;
 $('btn-flip').onclick = () => { board.flipped = !board.flipped; refresh(); if (!ghost) renderCandidates(); };
+
+// ---------- ask-Claude composer ----------
+$('ask').onsubmit = async e => {
+  e.preventDefault();
+  const input = $('ask-input');
+  const q = input.value.trim();
+  if (!q) return;
+  input.value = '';
+  addMsg('You', q, 'you');
+  await post('question', { text: q, fen: chess.fen() });
+};
 
 // ---------- boot ----------
 (async function boot() {

@@ -13,6 +13,10 @@ Reply by running: `node scripts/mentor-say.mjs '<json>'`
 - `{type:"candidates", gameId, fen, candidates, seq}` — it is the user's turn;
   these are THEIR top-3 options. Send `ideas` annotating them.
 - `{type:"takeback", fen, seq}` — user took back; be encouraging.
+- `{type:"question", text, fen, seq}` — the player typed a question in the chat
+  composer. Answer it with a `coach` message, grounded in the CURRENT position
+  (`fen`). Attach `arrows` when pointing at squares. Answer first, then at most
+  one guiding question back.
 
 ## Messages you send
 - Reply move (answer to a user `move` event — choose from its `candidates`,
