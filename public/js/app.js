@@ -149,9 +149,37 @@ function handleQuizClick(square) {
   }
 }
 
+function showStoryPanel(on) {
+  $('story').hidden = !on;
+  $('candidate-cards').style.display = on ? 'none' : '';
+  $('legend').style.display = on ? 'none' : '';
+  $('candidates-title').textContent = on ? 'Watching the future' : 'Your options';
+}
+
 function refresh() {
   board.render(ghost ? ghost.fens[ghost.idx] : chess.fen());
-  $('story').hidden = !ghost;
+  showStoryPanel(!!ghost);
+  applyThreatMarkers();
+}
+
+/** Red ring on any of the player's pieces that is attacked and undefended. */
+function applyThreatMarkers() {
+  if (ghost || chess.turn() !== 'w') return;
+  for (const row of chess.board()) for (const p of row) {
+    if (!p || p.color !== 'w' || p.type === 'k') continue;
+    if (chess.isAttacked(p.square, 'b') && !chess.isAttacked(p.square, 'w')) {
+      const el = board.squareEl(p.square);
+      if (el) el.classList.add('danger');
+    }
+  }
+}
+
+function setMentorStatus() {
+  const online = Date.now() - lastMentorTs < MENTOR_ONLINE_WINDOW_MS;
+  $('mentor-status').classList.toggle('online', online);
+  $('mentor-status-text').textContent = pendingReply
+    ? 'Claude is thinking…'
+    : online ? 'Claude is at the board' : 'Claude is away — engine fills in';
 }
 
 // ---------- candidates for the user ----------
@@ -219,7 +247,7 @@ function replayMoment(mo) {
   ghost = { fens, moves, idx: 0, customCaption: mo.caption };
   board.ghost = true;
   board.clearArrows();
-  $('story').hidden = false;
+  showStoryPanel(true);
   board.render(fens[0]);
   storyCaption();
   ghostTimer = setInterval(() => {
@@ -276,7 +304,7 @@ function startGhost(cand) {
   ghost = { fens, moves, idx: 0 };
   board.ghost = true;
   board.clearArrows();
-  $('story').hidden = false;
+  showStoryPanel(true);
   board.render(fens[0]);
   storyCaption();
   ghostTimer = setInterval(() => {
@@ -407,6 +435,7 @@ async function playUserMove(san) {
   const eng = candidates[0] ? humanSan(candidates[0].san) : null;
   showThinking(eng ? `While we wait — the engine expects ${eng.text} (${candidates[0].san}) back. Can you see why?` : '');
   pendingReply = { forSeq: seq, analysis, timer: setTimeout(() => engineFallbackReply(seq), timeout) };
+  setMentorStatus();
 }
 
 function cancelPending() {
@@ -434,7 +463,9 @@ async function applyReply(forSeq, san, reasoning, source) {
   if (pendingReply) { resolvedSeqs.add(pendingReply.forSeq); clearTimeout(pendingReply.timer); pendingReply = null; }
   resolvedSeqs.add(forSeq);
   removeThinking();
+  setMentorStatus();
   board.playMove(chess.fen(), m, CLAUDE_TRACE);
+  setTimeout(applyThreatMarkers, 350); // after the slide animation settles
   const h = humanSan(san);
   addMsg(source === 'mentor' ? 'Claude' : 'Engine (mentor away)', `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`);
   await post('move', { player: 'claude', source, san, fen: chess.fen() });
@@ -483,7 +514,7 @@ async function pollMentor() {
       }
     }
   } catch { /* server briefly away — keep polling */ }
-  $('mentor-status').classList.toggle('online', Date.now() - lastMentorTs < MENTOR_ONLINE_WINDOW_MS);
+  setMentorStatus();
   setTimeout(pollMentor, 1000);
 }
 
@@ -532,6 +563,42 @@ $('ask').onsubmit = async e => {
   await post('question', { text: q, fen: chess.fen() });
 };
 
+// ---------- first-time onboarding tour ----------
+const TOUR = [
+  { el: '#board-frame', title: 'This is your board', text: 'Click one of your pieces, then click where it should go. Yellow trails show your moves, purple trails show mine. A red ring means one of your pieces is in danger and nothing defends it.' },
+  { el: '#candidates', title: 'Three ideas, every turn', text: 'I suggest three moves with the thinking behind each. "What happens if…?" plays the future out on the board so you can see consequences before committing. You can always ignore me and play your own move — that is the point.' },
+  { el: '#stream-wrap', title: 'Your mentor lives here', text: 'I comment on every move. After yours, tap what your idea was — I coach your thinking, not just the move. Sometimes I will quiz you: answer by clicking the board.' },
+  { el: '#ask', title: 'Stuck? Just ask', text: 'Type any question, any time — "why did you do that?", "what should I watch for?" — and I will answer about the exact position in front of you.' },
+];
+
+function startTour() {
+  if (localStorage.getItem('lc_tour_done')) return;
+  let i = 0, spotEl = null;
+  const backdrop = document.createElement('div'); backdrop.id = 'tour-backdrop';
+  const card = document.createElement('div'); card.id = 'tour-card';
+  document.body.append(backdrop, card);
+  const end = () => {
+    if (spotEl) spotEl.classList.remove('tour-spot');
+    backdrop.remove(); card.remove();
+    localStorage.setItem('lc_tour_done', '1');
+  };
+  const show = () => {
+    if (spotEl) spotEl.classList.remove('tour-spot');
+    const step = TOUR[i];
+    spotEl = document.querySelector(step.el);
+    if (spotEl) { spotEl.classList.add('tour-spot'); spotEl.scrollIntoView({ block: 'nearest' }); }
+    card.innerHTML = `<h3>${step.title}</h3><p>${step.text}</p>
+      <div class="tour-actions">
+        <button class="primary" data-t="next">${i === TOUR.length - 1 ? 'Let’s play ♟' : 'Next'}</button>
+        <button data-t="skip">Skip tour</button>
+        <span class="tour-step">${i + 1} / ${TOUR.length}</span>
+      </div>`;
+    card.querySelector('[data-t=next]').onclick = () => { i++; i >= TOUR.length ? end() : show(); };
+    card.querySelector('[data-t=skip]').onclick = end;
+  };
+  show();
+}
+
 // ---------- boot ----------
 (async function boot() {
   refresh();
@@ -541,4 +608,5 @@ $('ask').onsubmit = async e => {
   addMsg('System', 'Engine ready.', 'system');
   pollMentor();
   $('btn-new').click();
+  startTour();
 })();

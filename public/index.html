@@ -16,7 +16,7 @@
     <button id="btn-new">New game</button>
     <button id="btn-takeback">Take back</button>
     <button id="btn-flip">Flip</button>
-    <span id="mentor-status" title="Mentor status"><span class="dot"></span> mentor</span>
+    <span id="mentor-status" title="Mentor status"><span class="dot"></span> <span id="mentor-status-text">Claude is away — engine fills in</span></span>
   </div>
 </header>
 <main>
@@ -24,16 +24,6 @@
     <div id="board-frame">
       <div id="board"></div>
       <svg id="arrows" viewBox="0 0 800 800"></svg>
-      <div id="story" hidden>
-      <div id="story-dots" aria-hidden="true"></div>
-      <p id="story-caption"></p>
-      <div id="story-controls">
-        <button id="story-prev" title="previous step">◀</button>
-        <button id="story-next" title="next step">▶</button>
-        <button id="story-replay">↺ Replay</button>
-        <button id="story-done" class="primary">✓ Got it</button>
-      </div>
-      </div>
     </div>
     <div id="eval-line"></div>
   </section>
@@ -43,7 +33,17 @@
       <ul id="tray-list"></ul>
     </details>
     <section id="candidates">
-      <h2>Your options</h2>
+      <h2 id="candidates-title">Your options</h2>
+      <div id="story" hidden>
+        <div id="story-dots" aria-hidden="true"></div>
+        <p id="story-caption"></p>
+        <div id="story-controls">
+          <button id="story-prev" title="previous step">◀</button>
+          <button id="story-next" title="next step">▶</button>
+          <button id="story-replay">↺ Replay</button>
+          <button id="story-done" class="primary">✓ Got it</button>
+        </div>
+      </div>
       <div id="candidate-cards"></div>
       <details id="legend">
         <summary>What do Nf3, Bb5 mean?</summary>
