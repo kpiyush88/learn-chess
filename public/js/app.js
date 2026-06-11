@@ -3,7 +3,8 @@ import { Engine } from '/js/engine.js';
 import { Board } from '/js/board.js';
 
 const COLORS = ['#2e7d32', '#1565c0', '#8e24aa'];
-const MENTOR_REPLY_TIMEOUT_MS = 20000;
+const MENTOR_REPLY_TIMEOUT_ONLINE_MS = 60000; // mentor seen recently: give it time to think
+const MENTOR_REPLY_TIMEOUT_AWAY_MS = 8000;    // mentor away: don't make the player wait
 const MENTOR_ONLINE_WINDOW_MS = 3 * 60 * 1000;
 const MISTAKE_THRESHOLD_CP = 150;
 
@@ -169,8 +170,10 @@ async function playUserMove(san) {
   const candidates = analysis.map(c => ({ san: pvToSan(fen, c.pv, 1)[0], scoreCp: c.scoreCp, mate: c.mate, pvSan: pvToSan(fen, c.pv) }));
   const seq = await post('move', { player: 'user', san, fen, blunder, candidates });
 
+  const mentorOnline = Date.now() - lastMentorTs < MENTOR_ONLINE_WINDOW_MS;
+  const timeout = mentorOnline ? MENTOR_REPLY_TIMEOUT_ONLINE_MS : MENTOR_REPLY_TIMEOUT_AWAY_MS;
   $('eval-line').textContent = 'mentor thinking…';
-  pendingReply = { forSeq: seq, analysis, timer: setTimeout(() => engineFallbackReply(seq), MENTOR_REPLY_TIMEOUT_MS) };
+  pendingReply = { forSeq: seq, analysis, timer: setTimeout(() => engineFallbackReply(seq), timeout) };
 }
 
 function cancelPending() {
@@ -248,6 +251,7 @@ $('btn-new').onclick = async () => {
   chess.reset(); board.lastMove = null; resolvedSeqs.clear();
   cancelPending();
   gameId = crypto.randomUUID().slice(0, 8);
+  userCandidates = []; $('candidate-cards').innerHTML = ''; board.clearArrows();
   exitGhost(); $('stream').innerHTML = ''; refresh();
   addMsg('System', `New game ${gameId}. You are White — pick one of the options, or play your own move.`, 'system');
   await post('newgame', { fen: chess.fen() });
