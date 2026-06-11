@@ -22,7 +22,8 @@ header { display: flex; align-items: center; justify-content: space-between; pad
 h1 { font-family: 'Young Serif', serif; font-size: 19px; font-weight: 400; letter-spacing: .2px; }
 h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--ink-faint); margin-bottom: var(--space-sm); font-weight: 700; }
 .controls { display: flex; gap: var(--space-sm); align-items: center; }
-button { font-family: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; cursor: pointer; font-size: 13.5px; transition: background .15s ease; }
+button, select { font-family: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; cursor: pointer; font-size: 13.5px; transition: background .15s ease; }
+select:hover { background: var(--panel-2); }
 button:hover { background: var(--panel-2); }
 button.primary { background: var(--amber); border-color: transparent; color: oklch(0.25 0.04 80); font-weight: 700; }
 button.primary:hover { background: oklch(0.83 0.11 80); }

@@ -27,8 +27,11 @@ for mentor-say — PowerShell mangles JSON argument quoting.
   `candidates` = Stockfish MultiPV-3 for the position AFTER their move (you to move):
   `[{san, scoreCp, mate, pvSan:[...]}]`, scores from YOUR side's perspective.
   `blunder` = `{dropCp}` if their move lost ≥1.5 pawns, else null.
-- `{type:"move", player:"claude", source, san, fen, scoreCp, pvSan, seq}` — the engine
+- `{type:"move", player:"claude", source, san, fen, scoreCp, pvSan, level, seq}` — the engine
   played Claude's reply (~1s after the user's move; you do NOT choose moves).
+  `level` is the opponent setting: "friendly" (deliberate second-best line — its small
+  inaccuracies are teaching moments, point them out when the player could exploit one),
+  "balanced" or "strong" (best line).
   `pvSan` is the line behind it. **Narrate this move** with a `narrate` message
   (skip when the user move event had `mentorship:false`).
 - `{type:"candidates", gameId, fen, candidates, seq}` — it is the user's turn;

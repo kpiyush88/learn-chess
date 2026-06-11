@@ -33,6 +33,7 @@ let revealedThisTurn = false; // player clicked "show suggestions" this turn
 let quiz = null;              // {answerSquares, explain, hint, tries}
 let mentorshipOn = localStorage.getItem('lc_mentorship') !== 'off';
 let suggestionsOn = localStorage.getItem('lc_suggestions') !== 'off';
+let level = localStorage.getItem('lc_level') || 'friendly'; // friendly | balanced | strong
 const GOOD_MOVE_CP = 50;
 const SOFT_MISTAKE_CP = 70;
 const STREAK_TO_FADE = 3;
@@ -531,13 +532,20 @@ function cancelPending() {
   clearNoteWait();
 }
 
-function engineReply(forSeq) {
+async function engineReply(forSeq) {
   if (!pendingReply || pendingReply.forSeq !== forSeq) return;
-  const a = pendingReply.analysis;
-  const pick = a[Math.min(1, a.length - 1)]; // second-best: teaching strength
+  let a = pendingReply.analysis;
   const fen = chess.fen();
+  if (level === 'strong') {
+    // dig deeper for the reply only — coaching analysis elsewhere stays at standard depth
+    const deeper = await engine.analyze(fen, 18);
+    if (!pendingReply || pendingReply.forSeq !== forSeq || fen !== chess.fen()) return;
+    if (deeper.length) a = deeper;
+  }
+  // friendly: second-best line (human-ish inaccuracies); balanced/strong: best line
+  const pick = level === 'friendly' ? a[Math.min(1, a.length - 1)] : a[0];
   const san = pvToSan(fen, pick.pv, 1)[0];
-  applyReply(forSeq, san, null, 'engine', { scoreCp: pick.scoreCp, mate: pick.mate, pvSan: pvToSan(fen, pick.pv) });
+  applyReply(forSeq, san, null, 'engine', { scoreCp: pick.scoreCp, mate: pick.mate, pvSan: pvToSan(fen, pick.pv), level });
 }
 
 async function applyReply(forSeq, san, reasoning, source, extra = {}) {
@@ -673,6 +681,17 @@ $('btn-suggestions').onclick = () => {
 $('btn-suggestions').textContent = `💡 Suggestions: ${suggestionsOn ? 'On' : 'Off'}`;
 
 $('candidates-title').onclick = () => $('candidates').classList.toggle('collapsed');
+
+$('sel-level').value = level;
+$('sel-level').onchange = () => {
+  level = $('sel-level').value;
+  localStorage.setItem('lc_level', level);
+  addMsg('System', {
+    friendly: 'Opponent set to Friendly — I\'ll play decent but human moves you can punish.',
+    balanced: 'Opponent set to Balanced — I\'ll play the engine\'s best line at standard depth.',
+    strong: 'Opponent set to Strong — best line, deeper search. Bring your focus.',
+  }[level], 'system');
+};
 
 $('btn-help').onclick = e => { e.stopPropagation(); $('help-pop').hidden = !$('help-pop').hidden; };
 $('help-close').onclick = () => { $('help-pop').hidden = true; };
