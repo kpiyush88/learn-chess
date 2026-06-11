@@ -3,10 +3,13 @@ import { Engine } from '/js/engine.js';
 import { Board } from '/js/board.js';
 
 const COLORS = ['#2e7d32', '#1565c0', '#8e24aa'];
+const USER_TRACE = 'rgba(205, 210, 60, .9)';
+const CLAUDE_TRACE = 'rgba(179, 136, 255, .9)';
 const MENTOR_REPLY_TIMEOUT_ONLINE_MS = 60000; // mentor seen recently: give it time to think
 const MENTOR_REPLY_TIMEOUT_AWAY_MS = 8000;    // mentor away: don't make the player wait
 const MENTOR_ONLINE_WINDOW_MS = 3 * 60 * 1000;
 const MISTAKE_THRESHOLD_CP = 150;
+const GHOST_STEP_MS = 1000;
 
 const $ = id => document.getElementById(id);
 const chess = new Chess();
@@ -19,7 +22,9 @@ let lastMentorTs = 0;
 let userCandidates = [];      // [{san, uci, scoreCp, mate, pvSan}]
 let prevBestCp = null;        // best eval (user perspective) before user's move
 let pendingReply = null;      // {forSeq, timer, analysis}
-let ghost = null;             // {fens:[], sans:[], idx, label}
+let ghost = null;             // {fens:[], moves:[], idx, label}
+let ghostTimer = null;
+let thinkingMsg = null;       // the pulsing "Claude is thinking" stream element
 let resolvedSeqs = new Set(); // event seqs whose reply move was already applied
 
 // ---------- helpers ----------
@@ -30,6 +35,19 @@ async function post(type, payload) {
 
 function scoreText(c) { return c.mate != null ? 'M' + Math.abs(c.mate) : (c.scoreCp >= 0 ? '+' : '') + (c.scoreCp / 100).toFixed(1); }
 function cpFor(c) { return c.mate != null ? Math.sign(c.mate) * 10000 : (c.scoreCp ?? 0); }
+
+const PIECE_NAMES = { N: 'Knight', B: 'Bishop', R: 'Rook', Q: 'Queen', K: 'King' };
+const PIECE_GLYPHS = { Knight: '♘', Bishop: '♗', Rook: '♖', Queen: '♕', King: '♔', Pawn: '♙' };
+
+/** "Nf3" → {glyph:'♘', text:'Knight to f3'} — plain words for new players. */
+function humanSan(san) {
+  if (san.startsWith('O-O-O')) return { glyph: '♔', text: 'Castle queenside' };
+  if (san.startsWith('O-O')) return { glyph: '♔', text: 'Castle kingside' };
+  const name = PIECE_NAMES[san[0]] || 'Pawn';
+  const squares = san.match(/[a-h][1-8]/g);
+  const dest = squares ? squares[squares.length - 1] : '';
+  return { glyph: PIECE_GLYPHS[name], text: `${name} ${san.includes('x') ? 'takes on' : 'to'} ${dest}` };
+}
 
 function pvToSan(fen, pvUci, plies = 6) {
   const c = new Chess(fen);
@@ -54,10 +72,18 @@ function addMsg(who, text, cls = '') {
   return d;
 }
 
+function showThinking(teaser) {
+  removeThinking();
+  thinkingMsg = addMsg('Claude', '', 'thinking');
+  thinkingMsg.insertAdjacentHTML('beforeend',
+    `is reading your move<span class="dots"><span>.</span><span>.</span><span>.</span></span>` +
+    (teaser ? `<div class="teaser">${teaser}</div>` : ''));
+}
+function removeThinking() { if (thinkingMsg) { thinkingMsg.remove(); thinkingMsg = null; } }
+
 function refresh() {
   board.render(ghost ? ghost.fens[ghost.idx] : chess.fen());
   $('preview-banner').hidden = !ghost;
-  if (ghost) $('preview-label').textContent = `${ghost.label} — move ${ghost.idx}/${ghost.fens.length - 1}`;
 }
 
 // ---------- candidates for the user ----------
@@ -80,13 +106,14 @@ function renderCandidates() {
   wrap.innerHTML = '';
   board.drawArrows(userCandidates.map((c, i) => ({ from: c.uci.slice(0, 2), to: c.uci.slice(2, 4), color: COLORS[i] })));
   userCandidates.forEach((c, i) => {
+    const h = humanSan(c.san);
     const d = document.createElement('div');
     d.className = 'cand-card';
     d.style.setProperty('--c', COLORS[i]);
-    d.innerHTML = `<div class="head"><span>${c.san}</span><span class="score">${scoreText(c)}</span></div>
-      <div class="idea">${c.idea || 'click Preview to see this line…'}</div>
-      <div style="margin-top:6px;display:flex;gap:6px">
-        <button data-act="preview">Preview</button><button data-act="play">Play this</button>
+    d.innerHTML = `<div class="head"><span>${h.glyph} ${h.text} <code>${c.san}</code></span><span class="score">${scoreText(c)}</span></div>
+      <div class="idea">${c.idea || 'Line: ' + c.pvSan.slice(0, 4).join(' · ')}</div>
+      <div class="card-actions">
+        <button data-act="preview">▶ Watch this line</button><button data-act="play">Play this</button>
       </div>`;
     d.querySelector('[data-act=preview]').onclick = e => { e.stopPropagation(); startGhost(c, i); };
     d.querySelector('[data-act=play]').onclick = e => { e.stopPropagation(); exitGhost(); playUserMove(c.san); };
@@ -94,22 +121,78 @@ function renderCandidates() {
   });
 }
 
-// ---------- ghost preview ----------
+// ---------- ghost preview (auto-plays the line, then allows stepping) ----------
 function startGhost(cand) {
+  exitGhost();
   const c = new Chess(chess.fen());
-  const fens = [chess.fen()];
-  for (const san of cand.pvSan) { c.move(san); fens.push(c.fen()); }
-  ghost = { fens, sans: cand.pvSan, idx: 1, label: `if ${cand.san}` };
-  board.ghost = true; board.clearArrows();
-  refresh();
+  const fens = [chess.fen()], moves = [];
+  for (const san of cand.pvSan) {
+    let m = null;
+    try { m = c.move(san); } catch { break; }
+    if (!m) break;
+    fens.push(c.fen()); moves.push(m);
+  }
+  const h = humanSan(cand.san);
+  ghost = { fens, moves, idx: 0, label: `if you play ${h.text} (${cand.san})` };
+  board.ghost = true;
+  board.clearArrows();
+  $('preview-banner').hidden = false;
+  updateGhostUI();
+  board.render(fens[0]);
+  ghostTimer = setInterval(() => {
+    if (!ghost || ghost.idx >= ghost.moves.length) { clearInterval(ghostTimer); ghostTimer = null; updateGhostUI(); return; }
+    ghostStep(1);
+  }, GHOST_STEP_MS);
 }
+
+function ghostStep(d) {
+  if (!ghost) return;
+  const next = Math.max(0, Math.min(ghost.fens.length - 1, ghost.idx + d));
+  if (next === ghost.idx) return;
+  if (d > 0) {
+    const m = ghost.moves[next - 1];
+    const white = m.color === 'w';
+    ghost.idx = next;
+    board.playMove(ghost.fens[next], m, white ? USER_TRACE : CLAUDE_TRACE);
+  } else {
+    ghost.idx = next;
+    board.render(ghost.fens[next]);
+    board.clearTrace();
+  }
+  updateGhostUI();
+}
+
+function updateGhostUI() {
+  if (!ghost) return;
+  const playing = !!ghostTimer && ghost.idx < ghost.moves.length;
+  const whose = ghost.idx === 0 ? 'starting position' :
+    `${ghost.idx % 2 ? 'your move' : "Claude's answer"} ${Math.ceil(ghost.idx / 2)}`;
+  $('preview-label').textContent = `${ghost.label} — ${whose} (${ghost.idx}/${ghost.moves.length})${playing ? ' ▶' : ''}`;
+}
+
 function exitGhost() {
+  if (ghostTimer) { clearInterval(ghostTimer); ghostTimer = null; }
   if (!ghost) return;
   ghost = null; board.ghost = false;
+  board.clearTrace();
+  // restore the real last move's trace so the player keeps their bearings
+  const hist = chess.history({ verbose: true });
+  if (hist.length) {
+    const m = hist[hist.length - 1];
+    board.lastMove = m;
+    board.setTrace([{ from: m.from, to: m.to, color: m.color === 'w' ? USER_TRACE : CLAUDE_TRACE }]);
+  }
   refresh(); renderCandidates();
 }
-$('preview-prev').onclick = () => { if (ghost && ghost.idx > 0) { ghost.idx--; refresh(); } };
-$('preview-next').onclick = () => { if (ghost && ghost.idx < ghost.fens.length - 1) { ghost.idx++; refresh(); } };
+$('preview-prev').onclick = () => { if (ghostTimer) { clearInterval(ghostTimer); ghostTimer = null; } ghostStep(-1); };
+$('preview-next').onclick = () => { if (ghostTimer) { clearInterval(ghostTimer); ghostTimer = null; } ghostStep(1); };
+$('preview-replay').onclick = () => {
+  if (!ghost) return;
+  const fen0 = ghost.fens[0];
+  const cand = { pvSan: ghost.moves.map(m => m.san), san: ghost.moves[0].san };
+  exitGhost();
+  if (chess.fen() === fen0) startGhost(cand);
+};
 $('preview-close').onclick = exitGhost;
 
 // ---------- user move ----------
@@ -136,10 +219,12 @@ async function playUserMove(san) {
   let m = null;
   try { m = chess.move(san); } catch { m = null; }
   if (!m) return;
-  board.lastMove = m; board.selected = null; board.legalTargets = []; board.clearArrows();
+  board.selected = null; board.legalTargets = [];
+  board.clearArrows();
+  board.playMove(chess.fen(), m, USER_TRACE);
   $('candidate-cards').innerHTML = '';
-  refresh();
-  addMsg('You', san, 'system');
+  const h = humanSan(san);
+  addMsg('You', `${h.glyph} ${h.text} (${san})`, 'system');
   if (checkGameOver()) {
     await post('move', { player: 'user', san, fen: chess.fen(), gameOver: true, candidates: [] });
     return;
@@ -159,7 +244,7 @@ async function playUserMove(san) {
       resolvedSeqs.add(pendingReply.forSeq); // ignore a late mentor reply to this move
       cancelPending();
       chess.undo();
-      board.lastMove = null;
+      board.clearTrace();
       refresh();
       addMsg('System', 'Took back your last move.', 'system');
       await post('takeback', { fen: chess.fen() });
@@ -172,13 +257,14 @@ async function playUserMove(san) {
 
   const mentorOnline = Date.now() - lastMentorTs < MENTOR_ONLINE_WINDOW_MS;
   const timeout = mentorOnline ? MENTOR_REPLY_TIMEOUT_ONLINE_MS : MENTOR_REPLY_TIMEOUT_AWAY_MS;
-  $('eval-line').textContent = 'mentor thinking…';
+  const eng = candidates[0] ? humanSan(candidates[0].san) : null;
+  showThinking(eng ? `While we wait — the engine expects ${eng.text} (${candidates[0].san}) back. Can you see why?` : '');
   pendingReply = { forSeq: seq, analysis, timer: setTimeout(() => engineFallbackReply(seq), timeout) };
 }
 
 function cancelPending() {
   if (pendingReply) { clearTimeout(pendingReply.timer); pendingReply = null; }
-  $('eval-line').textContent = '';
+  removeThinking();
 }
 
 function engineFallbackReply(forSeq) {
@@ -200,10 +286,10 @@ async function applyReply(forSeq, san, reasoning, source) {
   // the reply answers whatever turn was pending, even if forSeq was off
   if (pendingReply) { resolvedSeqs.add(pendingReply.forSeq); clearTimeout(pendingReply.timer); pendingReply = null; }
   resolvedSeqs.add(forSeq);
-  board.lastMove = m;
-  $('eval-line').textContent = '';
-  refresh();
-  addMsg(source === 'mentor' ? 'Claude' : 'Engine (mentor away)', `${san}${reasoning ? ' — ' + reasoning : ''}`);
+  removeThinking();
+  board.playMove(chess.fen(), m, CLAUDE_TRACE);
+  const h = humanSan(san);
+  addMsg(source === 'mentor' ? 'Claude' : 'Engine (mentor away)', `${h.glyph} ${h.text} (${san})${reasoning ? ' — ' + reasoning : ''}`);
   await post('move', { player: 'claude', source, san, fen: chess.fen() });
   if (checkGameOver()) return;
   computeUserCandidates();
@@ -217,6 +303,7 @@ async function pollMentor() {
       mentorSince = Math.max(mentorSince, m.seq);
       lastMentorTs = Date.now();
       if (m.gameId && gameId && m.gameId !== gameId) continue;
+      if (m.arrows && Array.isArray(m.arrows)) board.setMentorArrows(m.arrows);
       if (m.type === 'reply') applyReply(m.forSeq, m.move, m.reasoning, 'mentor');
       else if (m.type === 'coach') addMsg('Claude', m.text);
       else if (m.type === 'ideas') {
@@ -244,7 +331,7 @@ async function takeback() {
   if (pendingReply) return;
   if (chess.history().length < 2 || chess.turn() !== 'w') return;
   chess.undo(); chess.undo();
-  board.lastMove = null;
+  board.clearTrace();
   exitGhost(); refresh();
   addMsg('System', 'Took back your last move.', 'system');
   await post('takeback', { fen: chess.fen() });
@@ -252,12 +339,13 @@ async function takeback() {
 }
 
 $('btn-new').onclick = async () => {
-  chess.reset(); board.lastMove = null; resolvedSeqs.clear();
+  chess.reset(); resolvedSeqs.clear();
   cancelPending();
   gameId = crypto.randomUUID().slice(0, 8);
-  userCandidates = []; $('candidate-cards').innerHTML = ''; board.clearArrows();
+  userCandidates = []; $('candidate-cards').innerHTML = '';
+  board.clearArrows(); board.clearTrace();
   exitGhost(); $('stream').innerHTML = ''; refresh();
-  addMsg('System', `New game ${gameId}. You are White — pick one of the options, or play your own move.`, 'system');
+  addMsg('System', `New game ${gameId}. You are White — pick one of the options below, or click a piece to play your own move. Open "What do Nf3, Bb5 mean?" if the move names look cryptic.`, 'system');
   await post('newgame', { fen: chess.fen() });
   computeUserCandidates();
 };

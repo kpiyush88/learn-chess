@@ -19,9 +19,10 @@
 <main>
   <section id="board-wrap">
     <div id="preview-banner" hidden>
-      PREVIEW <span id="preview-label"></span>
-      <button id="preview-prev">◀</button>
-      <button id="preview-next">▶</button>
+      <span class="badge">WATCHING A POSSIBLE LINE</span> <span id="preview-label"></span>
+      <button id="preview-prev" title="step back">◀</button>
+      <button id="preview-next" title="step forward">▶</button>
+      <button id="preview-replay" title="replay">↺</button>
       <button id="preview-close">✕ back to game</button>
     </div>
     <div id="board-frame">
@@ -34,6 +35,12 @@
     <section id="candidates">
       <h2>Your options</h2>
       <div id="candidate-cards"></div>
+      <details id="legend">
+        <summary>What do Nf3, Bb5 mean?</summary>
+        <p>Every square has a name: files <b>a–h</b> (left to right) and ranks <b>1–8</b> (bottom to top from your side) — see the labels on the board edges. The capital letter is the piece:</p>
+        <p class="legend-pieces">♘ <b>N</b> Knight · ♗ <b>B</b> Bishop · ♖ <b>R</b> Rook · ♕ <b>Q</b> Queen · ♔ <b>K</b> King · no letter = pawn</p>
+        <p>An <b>x</b> means a capture, <b>O-O</b> is castling, <b>+</b> is check. So <b>Nf3</b> just means "Knight moves to the f3 square".</p>
+      </details>
     </section>
     <section id="stream-wrap">
       <h2>Mentor</h2>
