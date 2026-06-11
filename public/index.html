@@ -19,7 +19,8 @@
     <button id="btn-flip">Flip</button>
     <button id="btn-suggestions" title="When off: no move suggestions — ask for one whenever you want">💡 Suggestions: On</button>
     <button id="btn-mentorship" title="When off: instant engine replies, no coaching">🎓 Mentorship: On</button>
-    <span id="mentor-status" title="Mentor status"><span class="dot"></span> <span id="mentor-status-text">Claude is away — engine fills in</span></span>
+    <button id="btn-help" title="What do Nf3, Bb5 mean?">❔ Nf3?</button>
+    <span id="mentor-status" title="Mentor status"><span class="dot"></span> <span id="mentor-status-text">Claude is settling in…</span></span>
   </div>
 </header>
 <main>
@@ -33,12 +34,6 @@
       <svg id="arrows" viewBox="0 0 800 800"></svg>
     </div>
     <div id="eval-line"></div>
-  </section>
-  <aside id="sidebar">
-    <details id="tray">
-      <summary>📚 Learned today (<span id="tray-count">0</span>)</summary>
-      <ul id="tray-list"></ul>
-    </details>
     <section id="candidates">
       <h2 id="candidates-title" class="collapser">Your options <span class="caret">▾</span></h2>
       <div id="candidates-body">
@@ -53,14 +48,10 @@
         </div>
       </div>
       <div id="candidate-cards"></div>
-      <details id="legend">
-        <summary>What do Nf3, Bb5 mean?</summary>
-        <p>Every square has a name: files <b>a–h</b> (left to right) and ranks <b>1–8</b> (bottom to top from your side) — see the labels on the board edges. The capital letter is the piece:</p>
-        <p class="legend-pieces">♘ <b>N</b> Knight · ♗ <b>B</b> Bishop · ♖ <b>R</b> Rook · ♕ <b>Q</b> Queen · ♔ <b>K</b> King · no letter = pawn</p>
-        <p>An <b>x</b> means a capture, <b>O-O</b> is castling, <b>+</b> is check. So <b>Nf3</b> just means "Knight moves to the f3 square".</p>
-      </details>
       </div>
     </section>
+  </section>
+  <aside id="sidebar">
     <section id="stream-wrap">
       <h2>♘ You — White · moves &amp; coaching</h2>
       <div id="stream"></div>
@@ -69,8 +60,18 @@
         <button type="submit">Ask</button>
       </form>
     </section>
+    <details id="tray">
+      <summary>📚 Learned today (<span id="tray-count">0</span>)</summary>
+      <ul id="tray-list"></ul>
+    </details>
   </aside>
 </main>
+<div id="help-pop" hidden>
+  <h3>Reading move names <button id="help-close" title="close">✕</button></h3>
+  <p>Every square has a name: files <b>a–h</b> (left to right) and ranks <b>1–8</b> (bottom to top from your side) — see the labels on the board edges. The capital letter is the piece:</p>
+  <p class="legend-pieces">♘ <b>N</b> Knight · ♗ <b>B</b> Bishop · ♖ <b>R</b> Rook · ♕ <b>Q</b> Queen · ♔ <b>K</b> King · no letter = pawn</p>
+  <p>An <b>x</b> means a capture, <b>O-O</b> is castling, <b>+</b> is check. So <b>Nf3</b> just means "Knight moves to the f3 square".</p>
+</div>
 <script type="module" src="/js/app.js"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@ const CLAUDE_TRACE = 'rgba(179, 136, 255, .9)';
 const REPLY_BEAT_MS = 1100;       // small "thinking" beat before the engine reply lands
 const REPLY_BEAT_OFF_MS = 400;    // mentorship off: near-instant
 const NOTE_WINDOW_MS = 75000;     // how long we show "writing a note…" before giving up quietly
-const MENTOR_ONLINE_WINDOW_MS = 3 * 60 * 1000;
+const MENTOR_ONLINE_WINDOW_MS = 10 * 60 * 1000;
 const MISTAKE_THRESHOLD_CP = 150;
 const GHOST_STEP_MS = 1000;
 
@@ -148,7 +148,6 @@ function handleQuizClick(square) {
 function showStoryPanel(on) {
   $('story').hidden = !on;
   $('candidate-cards').style.display = on ? 'none' : '';
-  $('legend').style.display = on ? 'none' : '';
   $('candidates-title').innerHTML = (on ? 'Watching the future' : 'Your options') + ' <span class="caret">▾</span>';
   if (on) $('candidates').classList.remove('collapsed'); // previews need the panel open
 }
@@ -173,11 +172,13 @@ function applyThreatMarkers() {
 
 function setMentorStatus() {
   const online = Date.now() - lastMentorTs < MENTOR_ONLINE_WINDOW_MS;
-  $('mentor-status').classList.toggle('online', online);
-  $('mentor-status-text').textContent = pendingReply
-    ? 'Claude is replying…'
+  $('mentor-status').classList.toggle('online', online || !mentorshipOn);
+  $('mentor-status-text').textContent = !mentorshipOn
+    ? 'Mentorship off — engine only'
+    : pendingReply ? 'Claude is replying…'
     : (noteWaits.claude || noteWaits.user) ? 'Claude is writing…'
-    : online ? 'Claude is at the board' : 'Claude is away — engine fills in';
+    : online ? 'Claude is at the board'
+    : 'Claude is quiet — moves still play instantly';
 }
 
 // ---------- candidates for the user ----------
@@ -285,7 +286,7 @@ function renderCandidates() {
   }
   board.drawArrows(userCandidates.map((c, i) => ({ from: c.uci.slice(0, 2), to: c.uci.slice(2, 4), color: COLORS[i] })));
   userCandidates.forEach((c, i) => {
-    if (c.open === undefined) c.open = i === 0; // first option starts expanded
+    if (c.open === undefined) c.open = false; // tiles sit in a row — expand on tap
     const h = humanSan(c.san);
     const d = document.createElement('div');
     d.className = 'cand-card' + (c.open ? ' open' : '');
@@ -656,6 +657,7 @@ $('btn-mentorship').onclick = () => {
   addMsg('System', mentorshipOn
     ? 'Mentorship is back on — every move gets coaching again.'
     : 'Mentorship off — fast engine replies, no coaching. Flip it back anytime.', 'system');
+  setMentorStatus();
 };
 $('btn-mentorship').textContent = `🎓 Mentorship: ${mentorshipOn ? 'On' : 'Off'}`;
 
@@ -671,6 +673,12 @@ $('btn-suggestions').onclick = () => {
 $('btn-suggestions').textContent = `💡 Suggestions: ${suggestionsOn ? 'On' : 'Off'}`;
 
 $('candidates-title').onclick = () => $('candidates').classList.toggle('collapsed');
+
+$('btn-help').onclick = e => { e.stopPropagation(); $('help-pop').hidden = !$('help-pop').hidden; };
+$('help-close').onclick = () => { $('help-pop').hidden = true; };
+document.addEventListener('click', e => {
+  if (!$('help-pop').hidden && !$('help-pop').contains(e.target)) $('help-pop').hidden = true;
+});
 
 // ---------- ask-Claude composer ----------
 $('ask').onsubmit = async e => {
@@ -729,6 +737,5 @@ function startTour() {
   addMsg('System', 'Engine ready.', 'system');
   pollMentor();
   $('btn-new').click();
-  if (!localStorage.getItem('lc_tour_done')) $('legend').open = true; // first visit: notation help visible
   startTour();
 })();
