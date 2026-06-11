@@ -3,6 +3,24 @@
 Watch `game/events.jsonl` for new events (poll: read file, track last seen seq).
 Reply by running: `node scripts/mentor-say.mjs '<json>'`
 
+## Staying awake (the buzz watcher)
+
+Do NOT rely on remembering to check the file — run this as a background Bash task
+(`run_in_background: true`, timeout 600000). It exits the moment a new event lands,
+which re-invokes you via task notification. Re-arm it at the end of every turn:
+
+```bash
+cd <project> && LAST=$(tail -1 game/events.jsonl | grep -o '"seq":[0-9]*' | grep -o '[0-9]*'); \
+for i in $(seq 1 580); do \
+  CUR=$(tail -1 game/events.jsonl | grep -o '"seq":[0-9]*' | grep -o '[0-9]*'); \
+  if [ "$CUR" -gt "$LAST" ] 2>/dev/null; then echo "NEW EVENTS:"; tail -5 game/events.jsonl | cut -c1-400; exit 0; fi; \
+  sleep 1; \
+done; echo "IDLE: no events in 10 min"
+```
+
+On IDLE, re-arm it again if a game is still in progress. Use `bash` (not PowerShell)
+for mentor-say — PowerShell mangles JSON argument quoting.
+
 ## Events you receive
 - `{type:"newgame", gameId, fen, seq}` — greet the player, set the tone.
 - `{type:"move", player:"user", san, fen, blunder, candidates, seq}` — the user moved.
