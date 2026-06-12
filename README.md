@@ -29,9 +29,17 @@ browser (board + Stockfish WASM)            Claude Code session
 ## Quickstart
 
 ```bash
-npm install
-node scripts/setup-engine.mjs   # copies the Stockfish WASM build into public/engine
-npm start                       # http://localhost:3000  (PORT env to change)
+npm install   # also runs setup-engine (postinstall) → copies Stockfish into public/engine
+npm start     # http://localhost:3000  (PORT env to change)
+```
+
+`npm install` runs `scripts/setup-engine.mjs` automatically via a `postinstall`
+hook — it copies the single-threaded Stockfish WASM build into `public/engine/`,
+which the browser loads to play moves. If you ever need to run it by hand (e.g.
+the `public/engine/` folder is missing), use:
+
+```bash
+npm run setup-engine
 ```
 
 That gives you the playable app. For the live mentor, open the project in
@@ -51,6 +59,25 @@ The mentor follows a few principles from learning science (see
 - **Pattern naming** — recurring ideas become named concept cards in a
   "Learned today" tray.
 - **Coach the thinking, not the move** — observe → name the idea → cue one next thing.
+
+## Troubleshooting
+
+**The board never becomes interactive and the header is stuck on "Claude is
+settling in…"** — the Stockfish engine isn't installed in `public/engine/`, so
+the browser can't load it. This normally can't happen because `npm install`
+sets it up automatically, but if you copied the repo without reinstalling, run:
+
+```bash
+npm run setup-engine
+```
+
+then reload the page. (The on-page chat will now also print a clear `⚠️ Stockfish
+engine not installed…` message in this situation, instead of failing silently.)
+You can confirm the engine is served with:
+
+```bash
+curl -s http://localhost:3000/engine/manifest.json   # → {"js":"stockfish-…js"}
+```
 
 ## Tests
 
