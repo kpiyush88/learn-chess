@@ -2,7 +2,15 @@ export class Engine {
   constructor() { this._listeners = []; this._chain = Promise.resolve(); }
 
   async init() {
-    const { js } = await (await fetch('/engine/manifest.json')).json();
+    const res = await fetch('/engine/manifest.json');
+    if (!res.ok) {
+      throw new Error(
+        'Stockfish engine not installed (GET /engine/manifest.json returned ' +
+        res.status + '). Run `npm run setup-engine` (or `node scripts/setup-engine.mjs`) ' +
+        'from the project root, then reload.'
+      );
+    }
+    const { js } = await res.json();
     this.worker = new Worker('/engine/' + js);
     this.worker.onmessage = e => {
       const line = typeof e.data === 'string' ? e.data : '';

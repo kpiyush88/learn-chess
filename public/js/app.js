@@ -752,7 +752,12 @@ function startTour() {
   refresh();
   renderTray();
   addMsg('System', 'Loading engine…', 'system');
-  await engine.init();
+  try {
+    await engine.init();
+  } catch (err) {
+    addMsg('System', '⚠️ ' + (err?.message || err), 'system');
+    return; // stop boot — the rest of the app depends on a working engine
+  }
   addMsg('System', 'Engine ready.', 'system');
   pollMentor();
   $('btn-new').click();

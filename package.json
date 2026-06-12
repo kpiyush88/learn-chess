@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "scripts": {
     "test": "node --test",
-    "start": "node server.js"
+    "start": "node server.js",
+    "setup-engine": "node scripts/setup-engine.mjs",
+    "postinstall": "node scripts/setup-engine.mjs"
   },
   "keywords": [
     "chess",
